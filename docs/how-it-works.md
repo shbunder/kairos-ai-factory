@@ -453,8 +453,22 @@ the same with the tool `schedule` and `job`, within the owner's two numbers. A j
 - **What came of it** stands with every line that is a role or a job (`src/kairos/upkeep.py`): the findings of its last
   10 runs, how many of them were taken up and dropped, and how many the last run added. That says which one to turn off.
 
+**A job that looks only at new code does not start when nothing new landed.** Such a job says `new: yes` in its file:
+Planted bugs and Security of what changed. At its time the hub compares the commit of the main branch, as the
+machines last saw it, with the commit that branch was at when the last session of the job that finished its look
+started (`nothing_new_since` in `src/kairos/floor/runs.py`). Is it the same, then no session starts and the job goes
+on to its next time. No model is asked.
+
+- It still runs only at its time, not at once when something lands.
+- A session that failed, reached its limit or was stopped by somebody has not finished its look. The next one starts,
+  and is told to begin where the last one that did finish began.
+- The first run always starts. So does one when no machine has told the commit, and one whose text was changed by hand,
+  as that text may ask for more than what is new.
+- The page *Jobs* says it, such as *Nothing new landed since 28 December, so it did not start.*, until a session of the
+  job starts again. It is no failure and no run: it wakes nobody and does not count in the last 10 runs.
+
 A new job is one more file there. It names no project and no coding agent (`tests/test_catalogue.py`). A job whose
-material is on the board, such as the rounds of a check, says `board: yes`.
+material is on the board, such as the rounds of a check, says `board: yes`. One that looks only at new code says `new: yes`.
 
 ### A job in a place outside the machines
 

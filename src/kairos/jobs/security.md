@@ -8,6 +8,7 @@ minutes: 90
 cost: 6
 findings: 3
 needs:
+new: yes
 ---
 Holes in what came onto the main branch since the session before you; in the first session, in the last two weeks.
 

@@ -4,7 +4,8 @@ Each line of the list says which role, what to look for, how often, at what time
 machine is chosen for each session as for a ticket (see *Where work runs*). The owner changes the list, and
 within what the owner allows in the project's settings the orchestrator and a session the owner opened.
 `due` is the next time. It moves on only when a session started: so one that was missed, or had to wait for
-a place, is done once, however often its time came by meanwhile.
+a place, is done once, however often its time came by meanwhile. Or when there was nothing to look at: a job
+that looks only at new code does not start while the main branch is where its last look saw it.
 
 What keeps one from starting is said in floor/rules.py, with the same limits as for a ticket: a due line waits
 while a ticket that could start wants its place, and one late by half its rhythm goes before new builds, but
@@ -109,7 +110,9 @@ def _why(store: Store, who: Who, line: Row) -> str:
     except Refused as no:  # this server knew it before
         return no.said
     why = runs.why_no_run(store, line)
-    return why.told(who) if why else 'It starts in a moment.'
+    if why:
+        return why.told(who)
+    return 'It starts in a moment.' if runs.nothing_new_since(store, line) is None else ''
 
 
 def _stuck(store: Store, line: Row) -> bool:
@@ -501,17 +504,32 @@ def start(store: Store) -> list[str]:
                         )
                         started.append(id)
                     elif line['due'] <= now():
-                        due = next_time(line, now())
-                        id = runs.start_run(store, line)['id']
+                        due, skipped = next_time(line, now()), _skipped(store, line)
+                        if not skipped:
+                            started.append(runs.start_run(store, line)['id'])
                         store.set(
-                            'schedule', {'project': line['project'], 'id': line['id']}, due=due, waited=''
+                            'schedule',
+                            {'project': line['project'], 'id': line['id']},
+                            due=due,
+                            waited='',
+                            skipped=skipped,
                         )
-                        started.append(id)
+                        if skipped:  # said on the list alone: it is no run, no failure and no news
+                            store.tell(line['project'], 'schedule')
             except Refused as no:  # what holds it is said on the list, and kept for when it starts late
                 _waited(store, row['project'], row['id'], no.said)
     for project in {row['project'] for row in store.all('SELECT project FROM schedule') if started}:
         store.tell(project, 'schedule')
     return started
+
+
+def _skipped(store: Store, line: Row) -> str:
+    """Why a line that looks only at new code has nothing to start for, in words. Empty when it starts."""
+    since = runs.nothing_new_since(store, line)
+    if since is None:
+        return ''
+    day = datetime.fromtimestamp(since, _zone(line['zone']))
+    return f'Nothing new landed since {day.day} {day:%B}, so it did not start.'
 
 
 def _waited(store: Store, project: str, id: str, said: str) -> None:

@@ -8,6 +8,7 @@ minutes: 45
 cost: 3
 findings: 2
 needs:
+new: yes
 ---
 Rules in the newest code that no test holds.
 

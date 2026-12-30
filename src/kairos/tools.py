@@ -719,6 +719,7 @@ def make_tools(store: Store, door: Door) -> FastMCP:  # noqa: C901 - one flat li
         `job`: a job of the `catalogue` that this gives, by its `id`, instead of a role and a look. Its name,
         time and limits are filled in with its proposal; what you give goes before it. `own_words`: what only
         holds for this project, beside the text of the job. A job with a `why` cannot be turned on here.
+        A line's `skipped` says that it did not start at its last time, as nothing new had landed.
 
         `role`: an agent of the project that has a role text, or `sweeper`. `look`: what this one looks
         for, in plain words. `every`: day, week or month; `day`: 0 (Monday) to 6, or 1 to 28 of the month;
