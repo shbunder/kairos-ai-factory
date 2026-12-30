@@ -146,7 +146,18 @@ def test_when_every_page_stepped_back_the_word_says_how_many_are_finished(
 
 
 @needs_chromium
-def test_the_pages_in_the_settings_follow_a_ticket_that_is_done(
+def test_one_page_of_a_finished_ticket_is_named_as_one(page: Opens, store: Store, project: str) -> None:
+    looks = fill(store, project, own=[])
+    screens.save(store, OWNER, project, 'fee', 'Three ways to show a fee', PAGE, ticket='T-9')
+    one = page(1440)
+    one.open(looks['board'])
+    one.settle()
+    assert one.js(f'{MENU}.innerText').strip() == '1 finished'
+    assert '1 page of finished tickets' in one.js("document.querySelector('.rest-of').outerHTML")
+
+
+@needs_chromium
+def test_the_pages_in_the_settings_follow_a_ticket_that_is_done_and_one_that_opens_again(
     page: Opens, store: Store, project: str
 ) -> None:
     fill(store, project)
@@ -160,6 +171,10 @@ def test_the_pages_in_the_settings_follow_a_ticket_that_is_done(
     one.wait(
         "[...document.querySelectorAll('.order .put')].some((row) => row.innerText.includes('order form'))"
     )
+    assert not one.js(f"{ROWS}.some((row) => row.dataset.page === 'form')")
+    tickets_move.move(store, OWNER, project, 'T-4', 'ready')
+    one.wait(f"{ROWS}.some((row) => row.dataset.page === 'form')")
+    assert not one.js("!!document.querySelector('.order .put')")
 
 
 @needs_chromium
