@@ -8,6 +8,8 @@ import { TicketFlow } from './flow.js';
 import { newest, changed, both, same } from './mine.js';
 import { Changed, MINE, LATE } from './changed.js';
 import { send } from './typed.js';
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
 import { BranchOf } from './branches.js';
 import { Stone, Stones, Wave, Way, StepNames, Days, stepsOfWay } from './marks.js';
 
@@ -62,7 +64,7 @@ export function Board({ project, part, sessions, asks, overview }) {
   const { data: tickets, error, again } = useData(`projects/${project.id}/tickets`, project.id, ['tickets', 'projects', 'machines']);
   const { data: wall } = useData(`projects/${project.id}/finished?days=7`, project.id, ['tickets']);
   const [filter, setFilter] = remembered(`filter.${project.id}`, { words: '', type: '', area: '', milestone: '' });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useOpen(`ticket ${project.id}`);
   const [dragging, setDragging] = useState({ key: null, over: null, before: null });
   const writes = mayChange(project);
   const moving = useRef(null); // the ticket moved with the keys: it keeps the focus once the board is read again
@@ -113,7 +115,7 @@ export function Board({ project, part, sessions, asks, overview }) {
       <h1 class="only-sr">Board</h1>
       <div class="board-tools">
         ${tickets.length > 0 && html`<${Filter} filter=${filter} set=${setFilter} on=${on} tickets=${tickets} />`}
-        ${writes && html`<button type="button" class="btn line add-one" onClick=${() => setAdding(true)} title="New ticket (C)">New ticket</button>`}
+        <${Does} id="ticket" on=${{ project, at: { project } }} class="btn line add-one" title="New ticket (C)" />
       </div>
       ${project.reserve_gap && html`<p class="c-bronze reserve-gap">${project.reserve_gap}</p>`}
       ${tickets.length === 0 ? html`<div class="empty"><h2>No tickets yet</h2><p>${mayRule(project) ? 'Add the first one, or tell the orchestrator what you want and let it write them.' : writes ? 'Add the first one.' : 'The owner and the members add them.'}</p></div>`
@@ -291,10 +293,12 @@ function NewTicket({ project, me, close }) {
     return () => removeEventListener('keydown', key);
   }, []);
   const some = t.title || t.body || t.done_when;
+  const first = useRef(null);
+  useEffect(() => { first.current.focus(); }, []); // also when it was opened from Kairos's field, which had the keyboard
   return html`<div class="scroll"><form class="new-ticket" onSubmit=${add}>
     <button type="button" class="back-to dim" onClick=${close}>‹ Board</button>
     <h1>New ticket</h1>
-    <label class="lab"><span>What can somebody do when it is there?</span><input class="field" autofocus value=${t.title} onInput=${put('title')} /></label>
+    <label class="lab"><span>What can somebody do when it is there?</span><input class="field" ref=${first} value=${t.title} onInput=${put('title')} /></label>
     <label class="lab"><span>What it is</span><textarea class="field" rows="6" value=${t.body} onInput=${put('body')}></textarea></label>
     <label class="lab"><span>Done when</span><textarea class="field" rows="3" placeholder="How will you see that it works?" value=${t.done_when} onInput=${put('done_when')}></textarea></label>
     <div class="row"><button class="btn main-act" disabled=${!t.title.trim()}>Add it</button><button type="button" class="btn quiet" onClick=${close}>Leave it</button><span class="grow"></span>${some && html`<button type="button" class="btn quiet" onClick=${() => { set(null); close(); }}>Throw it away</button>`}</div>
@@ -318,19 +322,27 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
   const editing = kept || opened;
   const saying = `${me} ${project.id} comment/${id}`;
   const [comment, setComment] = useTyped(saying);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useOpen(`start ${project.id}/${id}`);
+  const [begins, setBegins] = useOpen(`edit ${project.id}/${id}`);
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape' && !e.target.closest('input, textarea, select, [role=dialog]')) close(); };
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, []);
+  useEffect(() => {
+    if (!begins || !t) return;
+    const now = Object.fromEntries(Object.keys(PARTS).map((name) => [name, t[name]]));
+    if (!editing) setOpened({ from: now, mine: now });
+    setBegins(false);
+  }, [begins, !t]);
+  useEffect(() => { if (opened) document.querySelector('.ticket .form input')?.focus({ preventScroll: true }); }, [!!opened]);
   if (error && !t) return html`<section class="ticket"><div class="head"><${Beside} base=${base} name=${id} /></div><${Problem} error=${error} /></section>`;
   if (!t) return html`<section class="ticket"></section>`;
   const { states } = project.settings;
   const writes = mayChange(project);
-  const starts = mayRule(project); // whose machine it is, Kairos cannot tell yet
   const state = states.find((s) => s.id === t.state);
   const live = sessions.find((s) => s.id === t.session);
+  const on = { project, ticket: t, busy: !!live, editing: !!editing };
   const change = async (fields) => { if (await act('PATCH', path, { ...fields, version: t.version })) again(); };
   const there = Object.fromEntries(Object.keys(PARTS).map((name) => [name, t[name]]));
   const mine = editing && newest(editing.from, editing.mine, there);
@@ -353,8 +365,8 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
 
   return html`<section class="ticket" aria-label=${`Ticket ${t.key}`}>
     <div class="head"><${Beside} base=${base} name=${t.key} icon=${TYPE[t.type][0]} />
-      ${starts && !live && !t.at_ceiling && state.column !== 'closed' && !editing && html`<button class="btn main-act" onClick=${() => setStarting(true)}><${Icon} name="play" size=${13} width=${2} />Start an agent</button>`}
-      ${writes && !editing && html`<button class="tool" title="Edit" aria-label="Edit" onClick=${() => setOpened({ from: there, mine: there })}><${Icon} name="pencil" size=${15} /></button>`}
+      <${Does} id="start" on=${on} class="btn main-act" icon="play" />
+      <${Does} id="edit" on=${on} class="tool" title="Edit" aria-label="Edit"><${Icon} name="pencil" size=${15} /><//>
       <button class="tool" title="Back to the board (Esc)" aria-label="Back to the board" onClick=${close}><${Icon} name="x" /></button></div>
     <div class="scroll"><div class="sheet ${editing ? 'one' : ''}">
       ${editing ? html`<div class="form">
@@ -399,15 +411,13 @@ function Ticket({ project, id, close, sessions, tickets, machines, me }) {
 // One session in the ticket's list: who, what was said last, and what can be done about it.
 function Past({ s, project, machines, ticket, free, again }) {
   const over = ['ended', 'failed'].includes(s.state);
-  const [busy, setBusy] = useState(false);
-  const does = async (path, body) => { setBusy(true); await act('POST', path, body); setBusy(false); again(); };
   const words = s.state === 'failed' ? s.waiting : s.said;
   const off = dotOf(s, machines) === 'off';
   return html`<div class="item run"><a class="over" href=${`/p/${project.id}/sessions/${s.id}`} aria-label=${`${s.who.name}, ${STATE_WORDS[s.state]}`}></a>
     <${Status} state=${dotOf(s, machines)} /><span class="name">${s.who.name}</span><small class="grow">${s.ours ? '' : 'by hand, '}${off ? stateWord(s, machines) : stateWord(s, machines).toLowerCase()}, ${off ? '' : `${over ? ago(s.updated) : `since ${moment(s.started)}`}, `}${s.machine ? `on ${machines.find((m) => m.id === s.machine)?.name || s.machine}` : 'on their own computer'}</small>
     ${s.address ? html`<${Open} s=${s} quiet />` : !s.ours && html`<small class="nolink">By hand</small>`}
-    ${s.ours === 1 && !over && mayChange(project) && html`<button class="btn quiet stop" disabled=${busy} onClick=${() => does(`sessions/${s.id}/stop`)}><${Icon} name="circle-stop" size=${13} />Stop</button>`}
-    ${s.retry && free && mayRule(project) && html`<button class="btn quiet" disabled=${busy} title=${`Starts ${s.who.name} on ${ticket} once more, under the same limits as any start`} onClick=${() => does(`sessions/${s.id}/retry`)}><${Icon} name="refresh-cw" size=${13} />Try again</button>`}
+    <${Does} id="stop" on=${{ project, session: s }} then=${again} class="btn quiet stop" icon="circle-stop" />
+    <${Does} id="again" on=${{ project, session: s, free, stay: true }} then=${again} class="btn quiet" icon="refresh-cw" title=${`Starts ${s.who.name} on ${ticket} once more, under the same limits as any start`} />
     ${words && html`<div class="dim ${s.state === 'failed' ? '' : 'cut'}" style="flex:1 0 100%">${words}</div>`}
     ${s.todo && html`<div class="dim" style="flex:1 0 100%">${s.todo}</div>`}</div>`;
 }

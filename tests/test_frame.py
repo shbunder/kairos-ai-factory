@@ -38,10 +38,10 @@ STANDS = {'name': 'Orchard', 'standstill': {'since': 0}}
     ('knows', 'face', 'line'),
     [
         ({}, 'still', 'Everything goes well'),
-        ({'home': True}, 'still', 'Find anything'),
+        ({'home': True}, 'still', 'Find or do anything'),
         ({'asks': [ASK]}, 'waits', 'One question waits for you'),
         ({'asks': [ASK, {'kind': 'permission'}]}, 'waits', 'Two things wait for you'),
-        ({'asks': [ASK], 'home': True}, 'waits', 'Find anything'),
+        ({'asks': [ASK], 'home': True}, 'waits', 'Find or do anything'),
         ({'projects': [{'given': [{'ticket': 'T-1'}]}]}, 'waits', 'One ticket waits for you'),
         ({'projects': [HELD]}, 'worried', 'Laptop is off and holds up 3 tickets'),
         (
@@ -52,7 +52,7 @@ STANDS = {'name': 'Orchard', 'standstill': {'since': 0}}
         ({'projects': [STANDS], 'now': 7300}, 'worried', 'Orchard stands still for 2 hours'),
         ({'projects': [STANDS, STANDS]}, 'worried', 'Two projects stand still'),
         ({'projects': [STANDS, HELD]}, 'worried', 'Laptop is off and holds up 3 tickets'),
-        ({'machines': []}, 'asleep', 'Find anything. Kairos sleeps until a machine is on'),
+        ({'machines': []}, 'asleep', 'Find or do anything. Kairos sleeps until a machine is on'),
         (
             {'machines': [{'on': True, 'refused': 'an old one'}], 'asks': [ASK]},
             'asleep', 'One question waits, and no machine is on',
@@ -397,7 +397,7 @@ def test_every_page_is_reached_by_touch(page: Opens, store: Store, project: str)
     assert reach(looks['history'], word, link(looks['decisions'], '.menu')) == looks['decisions']
     assert reach(looks['own-page-of-parts'], word, '.menu button:nth-child(2)') == looks['own-page-of-parts']
     assert 'Passed' in one.js("document.querySelector('.main').innerText")
-    assert reach(board, '.field-of', '#found li:nth-child(4)') == looks['history']
+    assert reach(board, '.field-of', '#found [aria-label=Pages] li:nth-child(4)') == looks['history']
 
 
 @needs_chromium
@@ -470,7 +470,8 @@ def test_the_field_finds_tickets_documents_and_pages(
     one.do("document.querySelector('.which > button').focus();")
     _key(one, 'k', modifiers=2)
     one.wait("document.activeElement.matches('.asked input')")
-    assert find('')[:5] == ['Board', 'At work', 'Documents', 'History', 'Links']
+    listed = find('')  # a few things to do, and then the pages
+    assert listed[listed.index('Board') :][:5] == ['Board', 'At work', 'Documents', 'History', 'Links']
     assert find('oven') == ['Oven plan', 'The oven', 'T-3 Show the oven on the map']
     assert find('T-8') == ['T-8 Pairing the till takes one paste']
     assert find('nothing has this') == [] and one.js(
@@ -489,7 +490,7 @@ def test_the_field_finds_tickets_documents_and_pages(
     _key(one, 'Enter', '\r')
     one.wait(f"{PATH} === '/p/orchard/screens/page-1'")
     one.go('/', '.home')
-    assert one.js(line) == 'Find anything'  # the home page says itself what waits, and what is off
+    assert one.js(line) == 'Find or do anything'  # the home page says itself what waits, and what is off
     assert 'Laptop is off and holds up 1 ticket' in one.js("document.querySelector('.home').innerText")
     one.do("document.querySelector('.field-of').click();")
     assert 'T-3 Show the oven on the map' in find('oven')  # from the home page it looks everywhere

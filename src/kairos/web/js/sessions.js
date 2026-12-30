@@ -9,6 +9,7 @@ import { MachineLines } from './machines.js';
 import { Subpages } from './menu.js';
 import { Wave } from './marks.js';
 import { AtWork, span } from './timeline.js';
+import { Does } from './acts.js';
 import { fold, stepLine } from './steps.js';
 
 // A session that is still live on a machine that is off stands in a group of its own: it is not at work.
@@ -42,11 +43,10 @@ const STUCK = {
   gone: (s) => `Gone: its machine went off ${ago(s.stuck.since)}`,
 };
 function Stuck({ s, where, project }) {
-  const [stopping, setStopping] = useState(false);
   const words = (STUCK[s.stuck.how] || STUCK.silent)(s);
   const may = s.ours === 1 && project && mayChange(project);
   return html`<div class="row c-trouble stuck" style="flex:1 0 100%;flex-wrap:wrap;gap:6px 10px"><${Icon} name="triangle-alert" size=${13} /><span class="grow" style="overflow-wrap:anywhere">${words}</span>
-    ${may && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${s.id}/stop`))) setStopping(false); }}><${Icon} name="circle-stop" size=${13} />${stopping ? 'Stopping' : 'Stop'}</button>
+    ${may && html`<${Does} id="stop" on=${{ project, session: s }} class="btn quiet stop" icon="circle-stop" />
     <a class="btn quiet" href=${`/p/${where}/sessions/${s.id}`}><${Icon} name="message-square" size=${13} />Message</a>`}</div>`;
 }
 
@@ -100,12 +100,10 @@ function Session({ id, project, overview, ask }) {
   const { data: s, error, again } = useData(`sessions/${id}`, project.id, ['sessions']);
   const log = useRef(null);
   const atEnd = useRef(true);
-  const [stopping, setStopping] = useState(false);
   // Whether who reads is at the end, and so goes on with what comes in. A fold that opens moves the end without a
   // scroll: so it is measured then too, or the next line would take the page down.
   const measure = () => { const at = log.current; if (at) atEnd.current = at.scrollHeight - at.scrollTop - at.clientHeight < 60; };
   useEffect(() => { if (log.current && atEnd.current) log.current.scrollTop = log.current.scrollHeight; }, [s?.log.length, s?.state, ask.length]);
-  useEffect(() => setStopping(false), [s?.state]);
   if (!s) return html`<${Problem} error=${error} />`;
   const over = ['ended', 'failed'].includes(s.state);
   // A member speaks to a session at work; to wake one up, and to the orchestrator, only the owner does.
@@ -119,7 +117,7 @@ function Session({ id, project, overview, ask }) {
       <div class="grow" style="min-width:0"><h1 class="b"><span class="cut">${s.about || s.called}</span></h1>
         <p class="dim">${who}${s.ticket ? html` on <a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>` : `, ${DOING(s)}`}, ${over ? lasted(s.started, s.updated).toLowerCase() : span(Date.now() / 1000 - s.started)}${s.place ? `, ${s.place}` : machine ? `, ${machine.name}` : ''}${s.state === 'waiting' ? html`, <span class="c-bronze">${stateWord(s, overview.machines)}${s.waiting ? `: ${s.waiting}` : ''}</span>` : over || s.state !== 'working' || off ? `, ${off ? stateWord(s, overview.machines) : stateWord(s, overview.machines).toLowerCase()}` : ''}</p></div>
       <${Open} s=${s} />
-      ${speaks && !over && html`<button class="btn quiet stop" disabled=${stopping} onClick=${async () => { setStopping(true); if (!(await act('POST', `sessions/${id}/stop`))) setStopping(false); }}>${stopping ? 'Stopping' : 'Stop'}</button>`}
+      <${Does} id="stop" on=${{ project, session: s }} class="btn quiet stop" />
     </div>
     ${s.stuck && !over && html`<p class="c-trouble sess-trouble">${(STUCK[s.stuck.how] || STUCK.silent)(s)}</p>`}
     <details class="sess-more dim"><summary>More about it <span aria-hidden="true">›</span></summary><div class="row" style="flex-wrap:wrap;gap:4px 18px;padding-top:6px">
@@ -134,7 +132,7 @@ function Session({ id, project, overview, ask }) {
       ${ask.map((a) => html`<${Ask} key=${a.id} ask=${a} />`)}
       ${s.state === 'failed' && s.waiting && html`<div class="trouble-line">${s.waiting}</div>`}
       ${s.state === 'failed' && s.todo && html`<p class="dim">${s.todo}</p>`}
-      ${s.state === 'failed' && s.retry && mayRule(project) && html`<div class="row" style="padding:8px 0"><button class="btn quiet" onClick=${async () => { const one = await act('POST', `sessions/${id}/retry`); if (one) go(`/p/${project.id}/sessions/${one.id}`); }}><${Icon} name="refresh-cw" size=${13} />Try again</button></div>`}
+      ${s.retry && html`<div class="row" style="padding:8px 0"><${Does} id="again" on=${{ project, session: s }} class="btn quiet" icon="refresh-cw" /></div>`}
       ${s.state === 'working' && !off && html`<p class="dim writing"><${Wave} large=${false} />Writing</p>`}
     </div>
     ${speaks && lead && html`<div class="row" style="padding:12px 16px"><a class="btn" href=${withChat(`/p/${project.id}/sessions/${id}`, true)}><${Icon} name="message-square" size=${14} />Talk to ${lead.name}</a></div>`}

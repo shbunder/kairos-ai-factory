@@ -17,7 +17,8 @@ import { pushOn, held } from './push.js';
 import { Bar } from './bar.js';
 import { Field } from './field.js';
 import { faceOf } from './face.js';
-import { Cards, useDeck } from './asks.js';
+import { Cards, useDeck, focusOn } from './asks.js';
+import { useOpen } from './opened.js';
 
 // The look of the device, for who chose no other.
 const DARK = matchMedia('(prefers-color-scheme: dark)');
@@ -39,14 +40,16 @@ function Toast() {
 }
 
 // `asked`: the question the address names, as a notice on a phone does (push.py). It is opened and brought into view.
-function Asks({ asks, news, answered, asked, owner }) {
-  const [open, set] = useState(false);
+function Asks({ project, asks, news, answered, asked, owner }) {
+  const [open, set, called] = useOpen(`asks ${project}`);
+  const box = useRef(null);
+  useEffect(() => { if (called) focusOn(box.current, 'article.ask'); }, [called]);
   const hold = useDeck(asks, answered, open);
   const known = [...asks, ...news, ...answered];
   useEffect(() => { if (!asked) return; if (known.some((a) => a.id === asked)) set(true); else toast.say('That question no longer waits for you.'); }, [asked]);
   if (!known.length && !hold.shown) return null;
   const line = asks.length > 1 ? `${asks.length} things wait for you: ${asks[0].question}` : asks[0]?.question || news[0]?.question || 'Your answer is in';
-  return html`<div class="panel wants"><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${line}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
+  return html`<div class="panel wants" ref=${box}><button class="askbar" aria-expanded=${String(open)} onClick=${() => set(!open)}><${Icon} name="hand" size=${15} width=${1.9} /><span class="cut grow">${line}</span><${Icon} name=${open ? 'chevron-down' : 'chevron-right'} size=${15} /></button>
     ${open && html`<div class="asks"><${Cards} hold=${hold} news=${news} answered=${answered} owner=${owner} asked=${asked} /></div>`}</div>`;
 }
 
@@ -133,12 +136,12 @@ function App() {
   const wanted = rules && orchestratorNow({ sessions: mine, asks, on: true }).state === 'waiting';
 
   const { face, line } = faceOf({ live, home: !at.length, asks: waiting, projects: overview.projects, machines: overview.machines });
-  const field = html`<${Field} face=${face} line=${line} open=${finding} set=${setFinding} project=${inProject ? project : null} projects=${overview.projects} screens=${inProject ? brought : []} owner=${overview.me.owner} />`;
+  const field = html`<${Field} face=${face} line=${line} open=${finding} set=${setFinding} project=${inProject ? project : null} at=${at} overview=${overview} asks=${waiting} screens=${inProject ? brought : []} talking=${!!talking} talk=${toggle} />`;
   const talk = rules && html`<button type="button" class="word ${talking ? 'on' : ''}" aria-pressed=${String(!!talking)} title=${`${talking ? 'Close' : 'Open'} the talk with the orchestrator (${key}J)`} onClick=${toggle}>Talk${!talking && wanted && html`<span class="dot waiting"></span>`}</button>`;
 
   return html`<div class="frame ${look.right ? 'right' : ''}">
     <${Bar} project=${inProject ? project : null} projects=${overview.projects} at=${at} screens=${brought} asks=${waiting} field=${field} chat=${talk} />
-    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} asked=${asked} asks=${asks} news=${news} owner=${rules} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
+    <main class="main">${newer && html`<${Newer} />`}${inProject && project && html`<${Asks} key=${id} project=${id} asked=${asked} asks=${asks} news=${news} owner=${rules} answered=${(overview.on_its_way || []).filter((a) => a.project === project.id)} />`}<div class="panel grow">${page}</div></main>
     ${talking && rules && html`<${Sash} width=${width} set=${setWidth} right=${look.right} /><${Chat} key=${project.id} project=${project} overview=${overview} sessions=${mine} asks=${[...asks, ...news]} width=${width} close=${stopTalking} />`}
     <${Toast} /></div>`;
 }

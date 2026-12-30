@@ -15,6 +15,10 @@ export function waitWords(asks, given = []) {
   return `${number(waits)} ${waits === 1 ? `${what} waits` : `${what}s wait`} for you`;
 }
 
+// The way to those questions, by name.
+export const answerWords = (asks) => (asks.length === 1 ? `Answer the ${asks[0].kind === 'permission' ? 'permission' : 'question'}`
+  : asks.some((a) => a.kind === 'permission') ? `Answer the ${number(asks.length).toLowerCase()} things that wait for you` : `Answer the ${number(asks.length).toLowerCase()} questions`);
+
 // The machines that are off and hold work up, over all projects. '' when none does. `brief`: without the number of
 // tickets, where the line has more to say than fits in it.
 export function heldWords(projects, brief = false) {
@@ -36,7 +40,7 @@ function stillWords(projects, now) {
 }
 
 export const canRun = (machines) => machines.some((m) => m.on && !m.refused);
-export const FINDS = 'Find anything';
+export const FINDS = 'Find or do anything';
 
 // `asks`: the questions that wait for whoever looks. `live`: whether the hub is heard. `home`: on the home page the
 // line only says what the field is for, as the headline there says what waits. Without the hub it says so there too.

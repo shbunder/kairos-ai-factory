@@ -7,6 +7,8 @@ import { Pillar, useShares } from './pillar.js';
 import { Project, Work } from './project.js';
 import { News } from './yesterday.js';
 import { headline } from './stands.js';
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
 import { heldWords, canRun } from './face.js';
 
 export function Home({ overview }) {
@@ -14,16 +16,16 @@ export function Home({ overview }) {
   const asks = overview.asks.filter((a) => a.yours && !a.news);
   const news = overview.asks.filter((a) => a.yours && a.news); // only to be seen: it does not wait for you
   const answered = overview.on_its_way || [];
-  const [answering, setAnswering] = useState(false);
+  const [answering, setAnswering, called] = useOpen('answer');
   const hold = useDeck(asks, answered, answering);
   const something = asks.length + news.length + answered.length > 0 || !!hold.shown;
   // Once all of it is gone it closes, so that the next question does not open by itself.
   useEffect(() => { if (!something) setAnswering(false); }, [something]);
   const [wanted, setWanted] = useState(0); // how often a question was pressed in a row: its card comes into view
   const list = useRef(null);
-  useEffect(() => { if (wanted) focusOn(list.current, 'article.ask'); }, [wanted]);
+  useEffect(() => { if (wanted || called) focusOn(list.current, 'article.ask'); }, [wanted, called]);
   const show = (one) => { hold.choose(one); setAnswering(true); setWanted((n) => n + 1); };
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useOpen('project');
   // The first steps show for an owner of an empty factory, until all three are done: then they are gone for good.
   // `kept` remembers on this device that they were shown, so that a project added in the first step does not end them.
   const [kept, keep] = remembered('first-steps', null);
@@ -71,7 +73,7 @@ export function Home({ overview }) {
         ${projects.length > 0 && html`<div class="proj-heads dim" aria-hidden="true"><span></span><span>Open</span><span>At work</span><span>For you</span></div>`}
         ${rows.map((p) => html`<${Project} key=${p.id} p=${p} most=${most} sessions=${live.filter((s) => s.project === p.id)} machines=${machines} asks=${asks.filter((a) => a.project === p.id)} told=${divides && overview.shares.find((s) => s.id === p.id)} division=${division} show=${show} point=${setOver} />`)}
         ${!projects.length && html`<div class="empty"><p>${me.owner ? 'No projects yet. Add one by asking Claude, in its own folder.' : 'You are in no project yet. The owner can add you to one.'}</p></div>`}
-        ${me.owner && html`<button type="button" class="add dim" onClick=${() => setAdding(true)}>Add a project</button>`}
+        <${Does} id="project" on=${me} class="add dim" />
         ${outside.length > 0 && html`<div class="outside"><h2 class="dim">At work in no project</h2>${outside.map((s) => html`<${Work} key=${s.id} s=${s} machines=${machines} />`)}</div>`}
       </section>
       ${divides && html`<${Pillar} projects=${listed.filter((p) => p.id in division.shares)} division=${division} told=${overview.shares} over=${over} plan=${planOf(machines)} />`}

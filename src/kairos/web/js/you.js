@@ -1,5 +1,7 @@
 // The settings that belong to no project: this device and the machines, the people, and Claude Code with its keys. What
 // is chosen here takes effect at once.
+import { Does } from './acts.js';
+import { useOpen } from './opened.js';
 import { html, useState, useEffect, useData, act, ago, day, Copy, Dialog, Switch, toast, atWork } from './lib.js';
 import { Machines, Plans } from './machines.js';
 import { NewKey } from './connect.js';
@@ -17,7 +19,7 @@ const NOTICE = {
 
 export function You({ overview, look, setLook }) {
   const { owner, name } = overview.me;
-  const [making, setMaking] = useState(false);
+  const [making, setMaking] = useOpen('computer');
   const [note, setNote] = useState(SUPPORTED ? Notification.permission : 'none');
   // Turns this device's notices on or off. Turning on asks the browser's permission first.
   const switchOn = async (on) => {
@@ -26,7 +28,6 @@ export function You({ overview, look, setLook }) {
       else { await turnOff(); setLook({ ...look, notify: false }); }
     } catch (problem) { toast.say(problem.message, 'trouble'); }
   };
-  const out = async () => { await act('POST', 'sign-out'); location.assign('/'); };
   const away = overview.sessions.filter((s) => atWork(s, overview.machines));
   const rooms = outsidePlaces(overview.machines).length > 0;
   const outside = outsideWords(away, overview.outside_places).trim();
@@ -34,14 +35,14 @@ export function You({ overview, look, setLook }) {
       <${Flat} title="Look"><${Picks} label="Look" value=${look.theme} of=${[['device', 'As the device'], ['light', 'Light'], ['dark', 'Dark']]} set=${(theme) => setLook({ ...look, theme })} /><//>
       <${Flat} title="Side of the talk"><${Picks} label="Side of the talk" value=${look.right ? 'left' : 'right'} of=${[['left', 'Left'], ['right', 'Right']]} set=${(side) => setLook({ ...look, right: side === 'left' })} /><//>
       ${owner && html`<${Flat} title="Tell me on this device when I am needed" says=${html`When a question or a permission holds up work, of every question of an orchestrator, and once when a project has stood still for half an hour. Nothing else is sent. ${NOTICE[note]}`}>${note !== 'none' && html`<${Switch} label="Notices" on=${look.notify && note === 'granted'} set=${switchOn} />`}<//>`}
-      <${Flat} title=${owner ? 'You are signed in as the owner' : `You are here as ${name}`} says=${!owner && 'That name stands under what you do.'}>${owner ? html`<button type="button" class="btn" onClick=${out}>Sign out on this device</button>` : html`<a class="btn" href="/cdn-cgi/access/logout" target="_self">Sign out</a>`}<//>
+      <${Flat} title=${owner ? 'You are signed in as the owner' : `You are here as ${name}`} says=${!owner && 'That name stands under what you do.'}>${owner ? html`<${Does} id="out" on=${overview.me} class="btn" />` : html`<a class="btn" href="/cdn-cgi/access/logout" target="_self">Sign out</a>`}<//>
     <//>
     ${(owner || overview.machines.length > 0) && html`<${Part} title="Machines">
       ${overview.machines.length ? html`<${Machines} machines=${overview.machines} sessions=${away} kairos=${owner && overview.version} />` : html`<p class="dim">Work happens on your own machines, under your own Claude sign-in. Each one calls the factory; the factory never calls a machine.</p>`}
       ${owner && rooms && html`<${OutsidePlaces} machines=${overview.machines} places=${overview.outside_places} says=${outsideWords(away).trim()} />`}
       ${!(owner && rooms) && outside && html`<p class="dim">${outside}</p>`}
       ${owner && overview.version && html`<p class="dim">The factory runs Kairos ${overview.version}. A machine with another version gets work too, as long as the two understand each other. When they do not, the machine says so here, with what to do.</p>`}
-      ${owner && html`<button type="button" class="btn add-set" onClick=${() => setMaking(true)}>Connect a computer</button>`}<//>`}
+      <${Does} id="computer" on=${overview.me} class="btn add-set" /><//>`}
     ${overview.plans?.length > 0 && html`<${Part} title=${overview.plans.length > 1 ? 'Claude plans' : 'Claude plan'}><${Plans} plans=${overview.plans} /><//>`}
     ${making && html`<${NewKey} owner=${owner} close=${() => setMaking(false)} />`}`;
 }
@@ -64,7 +65,7 @@ const ROLES = [['', 'Not in it'], ['member', 'Member'], ['guest', 'Guest']];
 
 export function People({ projects }) {
   const { data, again } = useData('people', '', ['people']);
-  const [inviting, setInviting] = useState(false);
+  const [inviting, setInviting] = useOpen('invite');
   if (!data) return null;
   const put = async (one, project, role) => { if (await act('PUT', `people/${one.id}/projects/${project.id}`, { role })) toast.say('Saved'); again(); };
   const end = async (one) => { if (confirm(`End the invitation of ${one.name}? They cannot sign in any more, from now on.`)) { await act('DELETE', `people/${one.id}`); again(); } };
@@ -77,7 +78,7 @@ export function People({ projects }) {
         <p class="dim">Signs in with ${one.address}. A change here counts at once.</p>
         <div class="pair">${projects.map((p) => html`<label class="lab" key=${p.id}><span>${p.name}</span><select class="field" aria-label=${`${one.name} in ${p.name}`} value=${one.projects[p.id] || ''} onChange=${(e) => put(one, p, e.target.value)}>${ROLES.map(([id, word]) => html`<option value=${id}>${word}</option>`)}</select></label>`)}</div>
         <div class="set-does"><button type="button" class="btn quiet stop" onClick=${() => end(one)}>End the invitation</button></div><//>`)}
-      <button type="button" class="btn add-set" onClick=${() => setInviting(true)}>Invite somebody</button><//>
+      <${Does} id="invite" on=${{ owner: true }} class="btn add-set" /><//>
     ${inviting && html`<${Invite} close=${() => { setInviting(false); again(); }} />`}`;
 }
 
@@ -101,7 +102,7 @@ const KIND = { owner: 'To sign in here', machine: 'Of a machine', agent: 'For Cl
 export function ClaudeCode({ overview, makes }) {
   const { owner } = overview.me;
   const { data: keys, again } = useData('keys', '', ['machines', 'keys', 'people']);
-  const [making, setMaking] = useState(false);
+  const [making, setMaking] = useOpen('key');
   const end = async (k) => { if (confirm(ending(k))) { await act('DELETE', `keys/${k.id}`); again(); } };
   const only = (k) => k.kind === 'owner' && keys.filter((one) => one.kind === 'owner').length < 2;
   return html`${makes && html`<${Part} title="On your own computer"><div class="set-text">
@@ -113,6 +114,6 @@ export function ClaudeCode({ overview, makes }) {
       ${(keys || []).map((k) => html`<${Row} key=${k.id} cls="key" title=${html`${k.name}${k.here && html` <span class="chip">This browser</span>`}`} says=${`${KIND[k.kind]}${k.project ? `, ${k.project} only` : ''}${owner && k.whose ? `, of ${k.whose}` : ''}`} now=${k.used ? `Used ${ago(k.used)}` : 'Never used'}>
         <p class="dim">Made ${day(k.created)}.${only(k) ? ' It is your only key to sign in, so it cannot be ended.' : ''}</p>
         ${!only(k) && html`<div class="set-does"><button type="button" class="btn quiet stop" onClick=${() => end(k)}>End this key</button></div>`}<//>`)}
-      ${makes && html`<button type="button" class="btn add-set" onClick=${() => setMaking(true)}>Make a key</button>`}<//>
+      <${Does} id="key" on=${{ owner, projects: overview.projects }} class="btn add-set" /><//>
     ${making && html`<${NewKey} owner=${owner} forWork=${false} close=${() => { setMaking(false); again(); }} />`}`;
 }
