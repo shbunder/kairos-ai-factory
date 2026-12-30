@@ -91,7 +91,8 @@ long it ran with it. A result is judged once, when its session ends, and only fo
 was handed in. A session that is woken up after that and only answers a question changes nothing; one that works again
 may hand in a new result, and both are kept. A builder's result never passes a review. A session that ends without
 one, that crashes, or whose start is refused gets the result "could not run" with the reason, written by Kairos. A
-session's result is for its own ticket only. The ticket shows its results, newest first.
+session's result is for its own ticket only. The ticket shows its results, newest first. One that stops without a
+result is asked for it once, before it ends (see Limits).
 
 **A session in Claude's cloud hands in its result through its last message.** It has no key of the hub, so it
 cannot call `finish`. Its last message ends with the result on lines of their own: `Result: success` or
@@ -346,6 +347,18 @@ could not run for one of them is started again by Kairos, with the same role, af
 three times at most in one phase of the ticket; then the orchestrator is woken with the reasons and nothing starts by
 itself. A sign-in, a used-up plan, a wrong setting or a failure the session reported itself is never tried again by
 Kairos (`src/kairos/floor/rules.py`).
+
+**A session that stops without a result is asked once, before a new one starts** (`src/kairos/floor/handin.py`). It
+still knows the work, and a next one would read it all again. Kairos only sees that no result was handed in: it does
+not judge the work, and no model does. The same session gets one message: go on when work is left, or hand in, also
+when that is `failed`. One that stopped on purpose, because its ticket cannot be met as it is written, is told not to
+build around it but to say so with `failed`. The ticket says in one sentence that it was asked. A session in Claude's
+cloud is asked for the form with the result in its last message instead. Each session is asked once; when it stops
+again without a result, it ends, and the rule below holds. Not asked, and left to their own rules: a session with an
+open question, one that somebody stopped, one whose last turn went wrong, as at a limit of the plan, one that named a
+missing program, one whose program crashed or is gone, and one whose ticket was closed. Nor are the orchestrator, a
+challenge and a session on a schedule. What holds back other words of Kairos holds this too: a Claude plan that is
+nearly used up or under its reserve, and an open question about the ticket. Then the session ends without being asked.
 
 **A session that broke off is followed by one more** (`_broke_off` in `src/kairos/floor/rules.py`). It ended without a
 result and without a word, or failed for a reason nobody named, such as a machine that was too busy. Kairos starts the

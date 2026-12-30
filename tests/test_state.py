@@ -553,6 +553,7 @@ def test_each_question_tells_what_became_of_it(
     ]
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_question_taken_back_after_the_turn_ends_the_session(hub: Hub, project: str) -> None:
     store = hub.store
     (id,) = begin(store, 'T-1')
@@ -564,6 +565,7 @@ def test_a_question_taken_back_after_the_turn_ends_the_session(hub: Hub, project
     assert floor_sessions.heard(store, 'box', id, {'state': 'idle'}) == 'ended'
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_one_that_was_allowed_just_before_it_was_taken_back(hub: Hub, project: str) -> None:
     store = hub.store
     (id,) = begin(store, 'T-1')

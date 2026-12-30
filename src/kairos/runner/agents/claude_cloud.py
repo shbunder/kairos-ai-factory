@@ -34,6 +34,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Self
@@ -48,6 +49,7 @@ from kairos.store import Row
 MODES = ('auto', 'acceptEdits', 'plan')  # the cloud has no way to ask the owner
 NOTE = 'kairos-note'  # a line of our own: what this program itself did or saw
 COPIED = 'This session is being continued from another machine.'
+INTERRUPTED = '[Request interrupted'  # how Claude Code writes down that a person did
 STAND = 'kairos-stand'  # and one: whether work may go on there, and whether that can be known
 RESULT = 'kairos-result'  # and one: the result or the findings its last message holds, or why it holds none
 PROBLEMS = (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError)
@@ -171,6 +173,8 @@ class ClaudeCloud(ClaudeCode):
                 return Heard(away=told['away'], doubt=told['doubt'], ended=told['ended'])
             if told.get('type') == RESULT:
                 return Heard(result={key: value for key, value in told.items() if key != 'type'})
+            if told.get('type') == 'result':
+                return replace(super().read(line), cut=bool(told.get('cut')))
         return super().read(line)
 
     def away(self, order: Order) -> bool:
@@ -208,8 +212,17 @@ def turn(lines: list[str], sent: list[str]) -> tuple[list[Row], bool]:
         if one.get('type') == 'assistant':
             over = bool(text_of(one)) and one['message'].get('stop_reason') not in (None, 'tool_use')
         elif one.get('type') == 'user' or text_of(one):
-            over = text_of(one).startswith('[Request interrupted')
+            over = text_of(one).startswith(INTERRUPTED)
     return entries, over
+
+
+def cut_off(entries: list[Row]) -> bool:
+    """Whether a turn that is over did not end by Claude's own words: Claude Code says there that it could not
+    go on, as at a limit of the plan, or a person interrupted it in Claude's own app."""
+    said = [one for one in entries if one.get('type') in ('assistant', 'user') or text_of(one)]
+    return bool(said) and (
+        bool(said[-1].get('isApiErrorMessage')) or text_of(said[-1]).startswith(INTERRUPTED)
+    )
 
 
 def result_of(text: str, commit: str) -> Row:
@@ -361,6 +374,7 @@ class Cloud:
         self.doubt: str = kept.get('doubt', '')  # why nobody knows now whether it works
         # By the words as they arrive there: the ids of the messages in them, for each time they are sent.
         self.ids: dict[str, list[list[str]]] = kept.get('ids', {})
+        self.cut = False  # the turn that was seen to be over was cut off. Not kept: each look tells it again
 
     @property
     def away(self) -> bool:
@@ -532,6 +546,7 @@ class Cloud:
         ):
             self.sent.append(self.unsent.pop(0))
             over = turn(copy, self.sent)[1]
+        self.cut = over and cut_off(entries)
         new = [one for one in entries if one.get('uuid') and one['uuid'] not in self.told]
         self.told += [one['uuid'] for one in new]
         seen: Counter[str] = Counter()
@@ -843,7 +858,7 @@ class Post:
         self.cloud.working, self.cloud.doubt = False, ''
         self.cloud.keep()
         self.stand()
-        tell(json.dumps({'type': 'result'}))
+        tell(json.dumps({'type': 'result', 'cut': self.cloud.cut}))
 
     def ended(self) -> None:
         cloud = self.cloud

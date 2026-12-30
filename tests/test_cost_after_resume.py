@@ -4,6 +4,7 @@ began again in between. A program that begins at zero again is counted as what i
 
 from collections.abc import Callable
 
+import pytest
 from conftest import Floor, until
 
 from kairos import tickets_write
@@ -13,6 +14,7 @@ from kairos.store import Store
 from kairos.who import OWNER, make_key
 
 
+@pytest.mark.usefixtures('asked_before')
 def test_a_session_resumed_twice_across_a_runner_restart_counts_each_turn_once(
     store: Store, go: Callable[..., Floor]
 ) -> None:

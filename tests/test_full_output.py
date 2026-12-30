@@ -83,6 +83,7 @@ def begin(
         one.wait()
 
 
+@pytest.mark.usefixtures('asked_before')
 @pytest.mark.parametrize('kind', ['pipe', 'terminal'])
 def test_a_runner_whose_output_is_full_reports_and_does_its_work(
     kind: str, store: Store, begin: Callable[[int], subprocess.Popen[bytes]]

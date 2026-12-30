@@ -305,6 +305,9 @@ GROWN = (
     # The commit the machines named for the session's branch at that moment, when the folder's commit builds
     # on it: the push was not reported yet. Empty: it does not, or the machine did not say what it builds on.
     ('sessions', 'builds_on', "TEXT NOT NULL DEFAULT ''"),
+    # 1 once Kairos asked it for the result it stopped without, or let it end without asking: it is asked no
+    # more (see floor/handin.py).
+    ('sessions', 'asked_result', 'INTEGER NOT NULL DEFAULT 0'),
     # Of a failed session: why, as one word the hub acts on (see FAILED_FOR in floor/sessions.py).
     # Empty: it did not fail.
     ('sessions', 'failed_for', "TEXT NOT NULL DEFAULT ''"),
