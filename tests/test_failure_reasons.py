@@ -96,7 +96,7 @@ def test_a_sign_in_that_fails_a_job_is_named_as_one(
     assert offered(it, id)['todo'].startswith('Not tried again. Sign Claude Code in')
 
 
-@pytest.mark.parametrize('why', ['sign_in', 'plan', 'setting', 'other'])
+@pytest.mark.parametrize('why', ['sign_in', 'plan', 'setting', 'program'])
 def test_a_reason_that_does_not_pass_is_said_and_not_tried(go: Callable[..., Floor], why: str) -> None:
     it = go()
     id = begun(it)

@@ -847,17 +847,19 @@ def test_a_session_the_owner_stops_wakes_nobody(store: Store, project: str) -> N
 
 
 @pytest.mark.parametrize('how', ['failed', 'ended'])
-def test_kairos_never_starts_the_same_role_twice_in_a_row_on_a_ticket(
+def test_kairos_starts_the_same_role_no_third_time_after_two_that_broke_off(
     store: Store, project: str, how: str
 ) -> None:
     box(store)
     add(store, 'T-1')
     on(store)
-    id, _ = working_session(store)
-    floor_sessions.end(store, id, how, 'Out of memory' if how == 'failed' else '')
-    assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')]
+    for _ in range(2):  # the second is the one more that Kairos starts (test_broke_off.py)
+        id, _ = working_session(store)
+        floor_sessions.end(store, id, how, 'Out of memory' if how == 'failed' else '')
+        store.run('UPDATE sessions SET updated = ? WHERE id = ?', now() - DAY, id)
+    assert rounds(store, 3) == [] and sessions(store) == [('T-1', 'builder')] * 2
     said = why(store, 'T-1')
-    assert said and said['rule'] == 'left' and said['starts'] and 'was a builder too' in said['text']
+    assert said and said['rule'] == 'left' and said['starts'] and 'could not run 2 times' in said['text']
     assert floor_orchestrator.wake(store) == [project]  # the orchestrator hears it, whichever way it ended
     if how == 'ended':
         assert 'stopped and did not hand its ticket on' in told(store)[0]
