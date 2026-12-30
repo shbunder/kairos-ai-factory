@@ -89,10 +89,10 @@ check fails, the ticket stays open and says why. A project with phases, as a new
 `failed`, one sentence, and a report. Kairos keeps the commit, the machine, and when the session started and how
 long it ran with it. A result is judged once, when its session ends, and only for the state the ticket stood in when it
 was handed in. A session that is woken up after that and only answers a question changes nothing; one that works again
-may hand in a new result, and both are kept. A builder's result never passes a review. A session that stops without
-one is asked for it once (see Limits). A session that ends without one, that crashes, or whose start is refused gets
-the result "could not run" with the reason, written by Kairos. A session's result is for its own ticket only. The
-ticket shows its results, newest first.
+may hand in a new result, and both are kept. A builder's result never passes a review. A session that ends without
+one, that crashes, or whose start is refused gets the result "could not run" with the reason, written by Kairos. A
+session's result is for its own ticket only. The ticket shows its results, newest first. One that stops without a
+result is asked for it once, before it ends (see Limits).
 
 **A session in Claude's cloud hands in its result through its last message.** It has no key of the hub, so it
 cannot call `finish`. Its last message ends with the result on lines of their own: `Result: success` or
