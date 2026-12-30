@@ -417,6 +417,7 @@ class Workspaces:
         self._subjects_of: dict[tuple[str, str], list[str]] = {}  # the subjects of a branch's own commits
         self._adds: dict[tuple[str, str], bool] = {}
         self.kept: dict[str, str] = {}  # finished branches whose folder stays, by folder: the reason
+        self.left_out: dict[str, str] = {}  # worktrees of a clone that are no folder of the runner: the words
         self._given: dict[Path, float] = {}  # when each folder was last handed out
         self._tried: dict[tuple[str, str], float] = {}  # finished branches that could not go, and since when
         self._landed: set[str] = set()  # commits whose work was seen on the main branch: it stays there
@@ -881,12 +882,13 @@ class Workspaces:
         """Each branch, here or on the repository's server: how far from the main branch, and where. `listed`:
         the branches the project names, when it names them (KAI-320). Then the main branch is told too, so the
         hub sees where it is, and each branch says in `on_branches` whether all of it is on each other one of
-        them that the server has."""
+        them that the server has. A worktree the runner did not make, such as one a session made in its own
+        folder, is not looked into: its branch is told without a folder, and `left_out` says so."""
         main = self.clone(project)
         if not (main / '.git').exists():
             return []
         tip = self._tip(project, base)
-        folders = self._folders(main)
+        folders = self._kept_folders(project, main)
         server = self._tips.get(project, {})  # each branch of the server, as the last fetch recorded it
         when = self._commits(main, set(server.values()))  # the commit's time and subject, for those
         parts = '%(refname:strip=2)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)'
@@ -993,6 +995,21 @@ class Workspaces:
                 here = line[9:]
             elif line.startswith('branch refs/heads/'):
                 out[line[18:]] = here
+        return out
+
+    def _kept_folders(self, project: str, main: Path) -> dict[str, str]:
+        """Of `_folders`, the clone itself and the folders the runner made. By where they are: a session can
+        give a worktree of its own any name."""
+        out, work = {}, (self.root / project / WORK).resolve()
+        for branch, folder in self._folders(main).items():
+            where = Path(folder)
+            if where.parent.resolve() == work or where.resolve() == main.resolve():
+                out[branch] = folder
+            elif where.is_dir():
+                self.left_out[folder] = (
+                    f'{folder} is not a folder the runner keeps, so it is left out of the report. '
+                    f'Its branch {branch} is told without a folder.'
+                )
         return out
 
     def _distance(self, main: Path, base: str, commit: str) -> tuple[int, int]:

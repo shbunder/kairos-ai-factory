@@ -256,6 +256,7 @@ class Runner:
         self._state_at = 0.0
         self._fetched: dict[str, float] = {}
         self._said_kept: set[str] = set()  # the folders of finished branches that stay, once said
+        self._said_left_out: set[str] = set()  # the worktrees that are not in the report, once said
         self._to_tidy: set[str] = set()  # the projects fetched since their finished branches were removed
         self._setup: dict[str, Row] = {}  # per repository: can this machine fetch it, and push to it
         self._projects: list[Row] = []
@@ -991,6 +992,10 @@ class Runner:
                 out[project['id']] = self.spaces.branches(
                     project['id'], project['branch'], project.get('branches', [])
                 )
+                for folder, why in self.spaces.left_out.items():
+                    if folder not in self._said_left_out:
+                        self._said_left_out.add(folder)
+                        say(f'{project["id"]}: {why}')
             except Refused as no:
                 say(f'{project["id"]}: {no.said}')
                 if self._setup.get(project['id'], {}).get('fetch'):

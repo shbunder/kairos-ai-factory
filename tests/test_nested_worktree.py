@@ -39,3 +39,31 @@ def test_a_folder_with_a_worktree_in_it_is_kept_and_the_reason_is_said_once(
     runner._fetched.clear()
     runner._tidy(runner._branches(), [])
     assert not folder.exists()  # nothing in the way any more
+
+
+@pytest.mark.parametrize('inside', ['.claude/worktrees/sub', '.claude/worktrees/main', 'work/sub'])
+def test_a_worktree_in_a_tickets_folder_is_left_out_and_every_branch_is_still_told(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str], inside: str
+) -> None:
+    """KAI-439: one such folder made the runner tell no branch of the project at all. Its name does not make
+    it one of the runner's: `main` and `work` are what the runner calls its own."""
+    repos = (str(repo).lower().removesuffix('.git'),)
+    runner = Runner(Config('http://127.0.0.1:9', 'k', repos, root=tmp_path / 'A'), {})
+    folder = runner.spaces.for_branch('thing', str(repo), 'main', 'story/T-1')
+    other = runner.spaces.for_branch('thing', str(repo), 'main', 'story/T-2')
+    (other / 'new').write_text('not committed')
+    runner._projects = [{'id': 'thing', 'repo': str(repo), 'branch': 'main', 'closed': []}]
+    before = {one['name']: one for one in runner._branches()['thing']}
+    assert before['story/T-2']['folder'] == str(other) and before['story/T-2']['dirty']
+
+    nested = folder / inside
+    git(folder, 'worktree', 'add', '-q', '-b', 'sub', str(nested))
+    capsys.readouterr()
+    for _ in range(2):
+        told = {one['name']: one for one in runner._branches()['thing']}
+    assert told['story/T-2'] == before['story/T-2']
+    assert told['story/T-1']['folder'] == str(folder)
+    assert str(nested) not in [one['folder'] for one in told.values()]
+    assert told['sub']['folder'] == ''  # the branch is in the clone: untold, the hub would take it for gone
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and str(nested) in lines[0] and 'not a folder the runner keeps' in lines[0]
