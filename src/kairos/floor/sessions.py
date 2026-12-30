@@ -891,7 +891,7 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
             (results if one['schedule'] is None else floor_found).hold(store, id, news['result'])
         if 'commit' in news and one['state'] not in OVER:
             results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
-        if news.get('state') in ('turn', 'idle') and one['state'] not in OVER:
+        if news.get('state') in ('turn', 'idle', 'ended') and one['state'] not in OVER:
             phases.told_past(store, one, news.get('past'))  # whether its branch is only behind it
         _hear_settled(store, one, news)
         state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))

@@ -293,3 +293,58 @@ def test_an_agent_that_is_the_last_step_on_the_commit_the_machines_see_passes(
     _seen(store, OLD)
     _build(store, NEW, meanwhile=NEW)
     assert _state(store) == 'built'
+
+
+# KAI-438: a machine that still names a commit the result's own builds on does not make it void, whichever
+# machine the hub listens to at that moment.
+def _shed(store: Store, commit: str) -> None:
+    """A second machine names the branch at this commit."""
+    sessions.hello(store, 'shed', {**BOX, 'name': 'Shed', 'protocol': PROTOCOL, 'repos': ALLOWS})
+    store.put(
+        'branches', ('project', 'machine', 'name'), project='thing', machine='shed', name='story/T-1',
+        data={'commit': commit, 'at': TIMES[commit]}, seen=now(),
+    )  # fmt: skip
+
+
+def _gone(store: Store, machine: str) -> None:
+    store.set('machines', {'id': machine}, seen=now() - 86400)
+
+
+def test_the_machine_that_saw_the_push_goes_off_and_the_other_still_names_the_older_commit(
+    store: Store, project: str
+) -> None:
+    _project(store)
+    _seen(store, OLD)
+    _shed(store, NEW)  # it fetched the push before the session was over
+    _build(store, NEW)
+    _gone(store, 'shed')  # now only box counts, which has not looked since
+    progress = phases.progress_of(store, 'thing', 'T-1', 'building')
+    assert progress['at'] == 1 and not progress['void']
+    _check_runs_on(store, NEW)
+
+
+def test_it_goes_off_after_the_hub_saw_the_push_and_the_older_commit_still_makes_nothing_void(
+    store: Store, project: str
+) -> None:
+    _project(store)
+    _seen(store, OLD)
+    _build(store, NEW)
+    _shed(store, NEW)
+    assert phases.progress_of(store, 'thing', 'T-1', 'building')['at'] == 1
+    _gone(store, 'shed')
+    assert phases.progress_of(store, 'thing', 'T-1', 'building')['at'] == 1
+    _seen(store, LATER)  # a commit that really came after it still does
+    assert phases.progress_of(store, 'thing', 'T-1', 'building')['void'] == {'commit': NEW, 'head': LATER}
+
+
+def test_a_stopped_session_elsewhere_whose_push_is_not_reported_yet_passes(
+    store: Store, project: str
+) -> None:
+    _project(store)
+    _seen(store, OLD)
+    id = sessions.start(store, OWNER, 'thing', 'T-1', machine='box')['id']
+    sessions.heard(store, 'box', id, {'state': 'working', 'away': True})
+    result = {'outcome': 'success', 'summary': 'Built.', 'report': '', 'commit': NEW}
+    sessions.heard(store, 'box', id, {'result': result})
+    sessions.heard(store, 'box', id, {'state': 'ended', 'away': False, 'past': [NEW, OLD]})
+    assert phases.progress_of(store, 'thing', 'T-1', 'building')['at'] == 1

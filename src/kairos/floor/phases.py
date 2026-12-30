@@ -366,10 +366,11 @@ def _progress(raw: Row, state: str) -> Row:
     `failed_at`: the step that failed; `ends`: the last lines of its output, by which the same failure on two
     tickets is known (floor/standstill.py); `how`: THIRD or UNABLE; `tried`: when somebody last chose for it:
     what could not run before that no longer counts; `person`: the owner's question about a landing's commit,
-    as a version before KAI-378 kept it: only read (`yes.latest`). `seen`: the commit the machines named for
-    the branch when the step's result came on one that builds on it, as when they had not yet reported the
-    push (KAI-357): the branch at it is no new commit. `void`: the commit of the step's result and the other
-    commit that made it void, until a step passes again. `alone`: the state and the branch's commit of a
+    as a version before KAI-378 kept it: only read (`yes.latest`). `seen`: the commits, with a space
+    between, that machines named for the branch when the step's result came and that its commit builds on, as
+    when they had not yet reported the push (KAI-357): the branch at one of them has no new commit.
+    `void`: the commit of the step's result and the other commit that made it void, until a step passes
+    again. `alone`: the state and the branch's commit of a
     ticket whose group failed: on that commit it runs alone (`_may_join`). `returned`: the last step that did
     not succeed, as its next builder is told it (floor/returned.py).
     """
@@ -405,15 +406,18 @@ def progress_of(store: Store, project: str, key: str, state: str) -> Row:
 def _progress_now(store: Store, project: str, key: str, state: str) -> Row:
     """The progress of the ticket in `state`, kept up to date: when the branch has a commit the step's result
     did not come on, the results of the phase are void and it starts again at its first step. An older
-    commit the machines named when the result came (`seen`) is no new one: they may report a push later than
-    its agent hands its result in. Once they name the result's own commit, any other is new."""
+    commit a machine named when the result came (`seen`) is no new one: it may report a push later than its
+    agent hands its result in. Once the machines name the result's own commit, an older one counts as old only
+    as long as a machine still names it: that one has not looked since (KAI-438). Put back on it later, the
+    branch did move."""
     raw = _read(store, project, key)
     progress = _progress(raw, state)
     branch = store.one('SELECT branch FROM tickets WHERE project = ? AND key = ?', project, key)
     head = commands.head_of(store, project, branch['branch']) if branch and branch['branch'] else ''
     if progress['at'] and progress['commit'] and head == progress['commit']:
-        progress['seen'] = ''  # the machines see the result's commit: from now on any other is new
-    elif progress['at'] and progress['commit'] and head and head != progress['seen']:
+        still = commands.named_for(store, project, branch['branch'])
+        progress['seen'] = ' '.join(one for one in progress['seen'].split() if one in still)
+    elif progress['at'] and progress['commit'] and head and head not in progress['seen'].split():
         # Void: a new commit, its steps run again; the count stays.
         progress['void'] = {'commit': progress['commit'], 'head': head}
         progress.update(at=0, commit='', seen='')
@@ -673,11 +677,12 @@ def _differs(store: Store, row: Row, ticket: Row) -> list[str] | None:
 
 def told_past(store: Store, one: Row, past: Any) -> None:
     """The commits that the commit of a session's folder builds on, as its machine tells them at a turn's end.
-    Kept is the one the machines name for its branch now, when it is among them: then they have not reported
-    the session's push yet. Any other commit is somebody else's, and makes the result void (`_step_done`)."""
-    head = _head(store, one['project'], one)
-    builds_on = head if type(past) is list and head in past else ''
-    store.set('sessions', {'id': one['id']}, builds_on=builds_on)
+    Kept are those that a machine names for its branch now: a machine that does has not seen the push yet.
+    Each machine counts, not only the one the hub goes by now: that one may go off (KAI-438). Any other commit
+    is somebody else's, and makes the result void (`_step_done`)."""
+    named = commands.named_for(store, one['project'], one['branch']) if one['branch'] else set()
+    older = [commit for commit in sorted(named) if commit in past[1:]] if type(past) is list else []
+    store.set('sessions', {'id': one['id']}, builds_on=' '.join(older))
 
 
 def step_ended(store: Store, one: Row) -> bool:
@@ -771,7 +776,7 @@ def _step_done(
     """A step of the ticket's phase is over, on `commit`. A step that succeeded: the next one goes on, or
     after the last the ticket goes on. A step that failed: the ticket goes back to the state the phase names,
     with the report; the third failure of the phase is handed to the orchestrator, and the ticket stays where
-    it is. `older`: a commit the machines may still name for the branch, as `commit` builds on it. An agent's
+    it is. `older`: the commits machines may still name for the branch, as `commit` builds on them. An agent's
     success on a commit the branch has left is void, after the last step too: the phase runs again (KAI-380).
     `told`: the commit an agent's runner said its folder stood on at its end, '' when it said none.
     """
@@ -796,11 +801,13 @@ def _step_done(
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
         head = _head(store, project, {'branch': raw['branch']})
         # Only a commit known to be older is no new one. Any other makes this result void at once.
-        older_ = bool(commit) and head != commit and head in (older, progress['seen'])
+        behind = list(dict.fromkeys([*older.split(), *progress['seen'].split()])) if commit else []
+        older_ = head != commit and head in behind
         if progress['at'] + 1 < len(steps):
-            seen = head if older_ else ''
             past = returned.passed(progress['returned'], state, progress['at'])
-            progress.update(at=progress['at'] + 1, commit=commit, seen=seen, void={}, returned=past)
+            progress.update(
+                at=progress['at'] + 1, commit=commit, seen=' '.join(behind), void={}, returned=past
+            )
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
             store.tell(project, 'tickets')
             return

@@ -683,10 +683,10 @@ tickets one run takes together (`src/kairos/floor/phases.py`).
   they are asked again after a minute. Only where the runner said no commit do the machines get 90 seconds first. The
   failures still count, so the third one goes to the orchestrator.
   An agent's result counts for the commit its folder had when its last turn ended, as its runner says it then, also
-  when the machines have not reported that push yet. The runner names the commits it builds on too: the branch at
-  one of those is only behind. At any other commit somebody else pushed, and the result is void. This holds for
-  an agent that is the last step of its phase too, as a review: its ticket does not go on with a commit that no
-  step of the phase saw.
+  when the machines have not reported that push yet. The runner names the commits it builds on too: a machine that
+  still names one of those is only behind, also when it is the only one left on. At any other commit somebody else
+  pushed, and the result is void. This holds for an agent that is the last step of its phase too, as a review: its
+  ticket does not go on with a commit that no step of the phase saw.
 - **The whole check runs twice for a ticket**: once in the flow, and once at landing on the merged code. A builder
   whose phase has a command after it, in the ticket's branch, is told to run only the tests of what it changed and
   the linter; without one it runs the whole check. A reviewer is given what the flow's commands said when they passed

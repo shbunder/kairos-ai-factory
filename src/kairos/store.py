@@ -302,8 +302,9 @@ GROWN = (
     # The commit of the session's folder at the end of its last turn, as its machine told it then: the commit
     # its result counts for (see floor/results.py, `at_end`). Empty: not told, as of one that works elsewhere.
     ('sessions', 'last_commit', "TEXT NOT NULL DEFAULT ''"),
-    # The commit the machines named for the session's branch at that moment, when the folder's commit builds
-    # on it: the push was not reported yet. Empty: it does not, or the machine did not say what it builds on.
+    # The commits the machines named for the session's branch at that moment that the folder's commit builds
+    # on, with a space between: these machines had not seen the push yet. Empty: none, or the machine did not
+    # say what it builds on.
     ('sessions', 'builds_on', "TEXT NOT NULL DEFAULT ''"),
     # 1 once Kairos asked it for the result it stopped without, or let it end without asking: it is asked no
     # more (see floor/handin.py).

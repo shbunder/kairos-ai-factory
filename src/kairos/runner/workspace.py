@@ -195,16 +195,19 @@ def git_words(folder: Path) -> list[str]:
 
 
 def past_of(folder: Path) -> list[str]:
-    """The commit a session's folder stands on now, and after it the commits it builds on, the newest PAST at
-    most: read through the runner's own git folder for it. Empty for a folder the runner does not keep, or
-    when git cannot say."""
+    """The commit a session's folder stands on now, and after it the commits it builds on: the newest PAST,
+    and PAST along its own line, where a merge of main counts as one. An old branch that took in a long main
+    has its own older commits far behind main's by date (KAI-438). Read through the runner's own git folder
+    for it. Empty for a folder the runner does not keep, or when git cannot say."""
     try:
         words = git_words(folder)
     except Refused:
         return []
-    return machine.ask(
-        *words, 'rev-list', f'--max-count={PAST}', 'HEAD', '--', folder=folder, env=git_env()
-    ).split()
+    out: list[str] = []
+    for line in ([], ['--first-parent']):
+        ask = (*words, 'rev-list', f'--max-count={PAST}', *line, 'HEAD', '--')
+        out += machine.ask(*ask, folder=folder, env=git_env()).split()
+    return list(dict.fromkeys(out))
 
 
 # The variables by which git is given configuration in its environment: COUNT, and KEY_n and VALUE_n. The
