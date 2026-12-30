@@ -3,10 +3,11 @@ left, to show them at once when you go back, and allows six connections to one a
 gives its connection for news back, and takes it up again when it is shown again (KAI-412)."""
 
 import json
+import time
 from collections.abc import Iterator
 
 import pytest
-from chrome import Chromium
+from chrome import CHROME, PATIENT, Chromium
 from hub_page import HubPage
 from test_asks_stay import needs_chromium
 
@@ -26,6 +27,23 @@ def page(store: Store, project: str, address: str, chromium: Chromium) -> Iterat
 
 def _says(words: str) -> str:
     return f'document.body.innerText.includes({json.dumps(words)})'
+
+
+def _back(page: HubPage) -> bool:
+    """Goes back one page, as the browser's button does: whether the page that was left is shown again, which
+    has `window.kept`, or the same address is loaded anew. A question asked while the next page comes is cut
+    off: it is asked again."""
+    page.js('window.leaving = true; setTimeout(() => history.back())')
+    deadline = time.time() + PATIENT
+    while True:
+        try:
+            if page.js('!window.leaving && document.readyState === "complete"'):
+                return bool(page.js('window.kept'))
+        except AssertionError as error:
+            if 'Inspected target navigated or closed' not in str(error):
+                raise
+        assert time.time() < deadline, 'going back showed no page'
+        time.sleep(0.05)
 
 
 def test_ten_pages_after_each_other_in_one_tab_all_show_what_they_asked_for(
@@ -85,8 +103,13 @@ def test_back_to_an_earlier_page_shows_what_changed_and_hears_news_again(
     page.open('/settings')
     assert not page.js('window.kept')
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at noon')
-    page.js('history.back()')
-    page.wait('window.kept')  # the very page that was left, not the same address loaded anew
+    # The very page that was left, not the same address loaded anew.
+    assert _back(page), (
+        'Going back loaded the page anew, where the browser shows the page that was left (its back/forward '
+        'cache). Either the page keeps the browser from keeping it, or this browser keeps none: '
+        'chrome-headless-shell keeps none (KAI-420), and `make browser` puts one that does. '
+        f'This browser: {CHROME}'
+    )
     page.wait(_says('Bake at noon'))
     page.settle()
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dusk')

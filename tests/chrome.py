@@ -270,12 +270,16 @@ class Chromium:
             assert time.monotonic() < deadline, f'no page {target} in Chromium'
             time.sleep(0.05)
 
-    def new_page(self, beside: str = '') -> tuple[str, Callable[[], None]]:
+    def new_page(self, beside: str = '', window: bool = False) -> tuple[str, Callable[[], None]]:
         """A page in a browser context of its own: its DevTools address, and what ends both. With
-        `beside`, the address of another page: a tab in the context of that one, which ends with the last."""
+        `beside`, the address of another page: a tab in the context of that one, which ends with the last.
+        With `window`, that tab stands in a window of its own, so none stands behind another (`HubPage`)."""
         generation = self.started
         context = self.contexts.get(beside) or self._send('Target.createBrowserContext')['browserContextId']
-        target = self._send('Target.createTarget', url='about:blank', browserContextId=context)['targetId']
+        # Only when it is asked for: `newWindow: false`, said out loud, finds no window for a new context.
+        own = {'newWindow': True} if window else {}
+        made = self._send('Target.createTarget', url='about:blank', browserContextId=context, **own)
+        target = made['targetId']
         address = self._target_address(target)
         self.contexts[address] = context
 

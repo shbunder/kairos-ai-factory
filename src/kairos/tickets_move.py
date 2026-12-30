@@ -2,6 +2,7 @@
 
 from kairos import crew, landed, needs, projects, tickets_group
 from kairos.errors import Refused
+from kairos.floor import returned
 from kairos.floor.machines import machines
 from kairos.floor.scene import _takes
 from kairos.store import Row, Store, now
@@ -230,6 +231,7 @@ def _stand(
         assignee=_still_for(settings, ticket),
         unproven={} if closed else ticket['unproven'],
         sent_back=({} if closed else ticket['sent_back']) if sent_back is None else sent_back,
+        phase_steps=returned.after_move(ticket['phase_steps'] or {}, settings, target['id'], bool(sent_back)),
         version=ticket['version'] + 1,
         updated=now(),
     )

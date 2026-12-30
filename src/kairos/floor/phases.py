@@ -48,7 +48,7 @@ from typing import Any
 
 from kairos import asks, hearing, holds, landed, needs, projects, shares, tickets, tickets_group, tickets_move
 from kairos.errors import Refused
-from kairos.floor import commands, groups, looks, yes
+from kairos.floor import commands, groups, looks, returned, yes
 from kairos.floor.machines import WORKS_WITH, machine_name, one_machine
 from kairos.floor.scene import Reason, Scene, Wish
 from kairos.floor.shared import CHOOSE_FOR, PAUSES, RETRIES, _job, apart
@@ -370,7 +370,8 @@ def _progress(raw: Row, state: str) -> Row:
     the branch when the step's result came on one that builds on it, as when they had not yet reported the
     push (KAI-357): the branch at it is no new commit. `void`: the commit of the step's result and the other
     commit that made it void, until a step passes again. `alone`: the state and the branch's commit of a
-    ticket whose group failed: on that commit it runs alone (`_may_join`).
+    ticket whose group failed: on that commit it runs alone (`_may_join`). `returned`: the last step that did
+    not succeed, as its next builder is told it (floor/returned.py).
     """
     fresh = raw.get('state') == state
     return {
@@ -392,6 +393,7 @@ def _progress(raw: Row, state: str) -> Row:
         'seen': str(raw.get('seen') or '') if fresh else '',
         'void': dict(raw.get('void') or {}) if fresh else {},
         'alone': dict(raw.get('alone') or {}),
+        'returned': dict(raw.get('returned') or {}),
     }
 
 
@@ -444,6 +446,10 @@ def _unable(store: Store, one: Row, ticket: Row, spec: Row) -> None:
     if count > RETRIES:
         said = f'Its command could not run {count} times in a row: {sentence}'
         progress['failed_at'] = progress['at']
+        judged = _judges(store, one['id'], ticket)
+        progress['returned'] = returned.of(
+            one['settings'], ticket['state'], progress['at'], judged, said, output
+        )
         _hand_over(store, one['id'], ticket['key'], ticket['state'], progress, UNABLE, said, output)
 
 
@@ -781,6 +787,7 @@ def _step_done(
     # A commit is kept only for a step that ran on the ticket's own branch: the void rule compares with it.
     on_ticket = steps[progress['at']].get('where', 'ticket') == 'ticket'
     commit = commit if on_ticket else ''
+    judged = commit or _judges(store, project, {'key': key, **raw})  # the ticket's commit, also of a landing
     if ok:
         if steps[progress['at']]['kind'] == 'agent' and progress['hold']:
             # Its agent says that the work is right: a commit that was sent back is judged once more. The
@@ -792,7 +799,8 @@ def _step_done(
         older_ = bool(commit) and head != commit and head in (older, progress['seen'])
         if progress['at'] + 1 < len(steps):
             seen = head if older_ else ''
-            progress.update(at=progress['at'] + 1, commit=commit, seen=seen, void={})
+            past = returned.passed(progress['returned'], state, progress['at'])
+            progress.update(at=progress['at'] + 1, commit=commit, seen=seen, void={}, returned=past)
             store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
             store.tell(project, 'tickets')
             return
@@ -826,7 +834,8 @@ def _step_done(
     fails = progress['fails'].get(state, 0) + 1
     progress['fails'][state] = fails
     failed_at = progress['at']
-    progress.update(at=0, commit='', failed_on=commit)
+    told_ = returned.of(settings, state, failed_at, judged, sentence, output)
+    progress.update(at=0, commit='', failed_on=commit, returned=told_)
     text = f'The step of {state} failed: {sentence}'  # as STEP_FAILED reads it
     if fails > SENT_BACK:
         progress['failed_at'] = failed_at
@@ -1066,13 +1075,17 @@ def _answered(store: Store, one: Row, ticket: Row, spec: Row) -> None:
             text = f'{who} said yes to commit {wanted.commit[:7]}.'
             _step_done(store, project, key, state, True, text, '', wanted.commit)
         return
-    progress = _progress_now(store, project, key, state)
-    progress.update(at=0, commit='', hold={'state': state, 'commit': wanted.commit})
-    yes.used(store, row)
-    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
     what = f'the change of {_names(list(wanted.files))} in commit' if wanted.files else 'commit'
     sentence = f'{who} did not say yes to {what} {wanted.commit[:7]}.'
-    _move(store, project, key, state, spec['back'], f'{sentence} They said: {words}' if words else sentence)
+    if words:
+        sentence += f' They said: {words}'
+    progress = _progress_now(store, project, key, state)
+    # The latest return, so its builder is told this one and not a failure from before.
+    told_ = returned.of(one['settings'], state, progress['at'], wanted.commit, sentence)
+    progress.update(at=0, commit='', hold={'state': state, 'commit': wanted.commit}, returned=told_)
+    yes.used(store, row)
+    store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
+    _move(store, project, key, state, spec['back'], sentence)
 
 
 def with_now(store: Store, project: str, key: str, state: str, step: int) -> list[str]:
@@ -1100,17 +1113,27 @@ def stuck_in(store: Store, project: str, key: str) -> Row | None:
 
 
 def unstick(
-    store: Store, project: str, key: str, state: str, *, reset: bool = False, hold: bool = False
+    store: Store,
+    project: str,
+    key: str,
+    state: str,
+    *,
+    reset: bool = False,
+    hold: bool = False,
+    note: str = '',
 ) -> None:
     """The orchestrator's choice for a stuck ticket: it is no longer handed to the orchestrator, and its phase
     starts again at its first step. `reset`: the failures of the phase count again from zero. `hold`: the
-    commit that failed is not judged again, as after a send-back, whose repair comes first."""
+    commit that failed is not judged again, as after a send-back, whose repair comes first. `note`: what the
+    orchestrator sends it back with, for its next builder."""
     progress = _progress_now(store, project, key, state)
     progress.update(stuck='', since=0.0, asked='', why='', ends='', how=THIRD, tried=now(), at=0, commit='')
     if reset:
         progress['fails'][state] = 0
     if hold:
         progress['hold'] = {'state': state, 'commit': progress['failed_on']}
+    if note and progress['returned']:
+        progress['returned'] = {**progress['returned'], 'note': note}
     store.set('tickets', {'project': project, 'key': key}, phase_steps=progress)
 
 

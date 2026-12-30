@@ -32,7 +32,12 @@ window.pause = (ms = 60) => settled(ms);
 
 class HubPage(Browser):
     """One page at one size and in one look, in a browser context of its own, or a tab `beside` another page,
-    signed in as that one is. `first`: what runs in it before the page's own scripts."""
+    signed in as that one is. `first`: what runs in it before the page's own scripts.
+
+    `window`: that tab stands in a window of its own. On a Mac, Chromium runs a tab that stands behind
+    another at the lowest priority of the machine, whatever it is told; on a busy Mac such a tab then hears
+    its news, and answers the test, only after a minute (KAI-420). A tab in a window of its own is in sight,
+    and keeps pace."""
 
     def __init__(
         self,
@@ -44,9 +49,10 @@ class HubPage(Browser):
         theme: str = 'light',
         beside: 'HubPage | None' = None,
         first: str = '',
+        window: bool = False,
     ) -> None:
         self.address = address
-        self.target, self.release = chromium.new_page(beside.target if beside else '')
+        self.target, self.release = chromium.new_page(beside.target if beside else '', window)
         self.ws: ClientConnection = devtools(self.target)
         self.n = 0
         self.send('Page.enable')

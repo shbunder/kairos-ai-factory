@@ -164,7 +164,7 @@ def choose_after_failure(store: Store, who: Who, project: str, key: str, choice:
 def _send_back(store: Store, who: Who, project: str, key: str, state: str, note: str, settings: Row) -> None:
     """Back to the state the phase names. The commit that failed is not judged again until a new one comes."""
     back = projects.phase_of(settings, state)['back']
-    phases.unstick(store, project, key, state, hold=True)
+    phases.unstick(store, project, key, state, hold=True, note=note)
     tickets.note(store, project, key, 'comment', note, who)
     tickets_move.by_phase(store, project, key, state, back, 'The orchestrator sent it back.')
 

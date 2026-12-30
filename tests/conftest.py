@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -150,7 +150,8 @@ def _end_tmux(folder: Path) -> None:
 
 
 def _ends_cut_off_runs(root: Path) -> None:
-    """Removes what a run left when it was cut off: a run whose process is gone holds no lock."""
+    """Removes what a run left when it was cut off: a run whose process is gone holds no lock. A folder can go
+    away at any step here: its own run ended, or another run that starts removed it first."""
     for entry in os.scandir(root):
         if not (entry.is_dir(follow_symlinks=False) and entry.name.startswith('r')):
             continue
@@ -159,8 +160,9 @@ def _ends_cut_off_runs(root: Path) -> None:
         except (
             FileNotFoundError
         ):  # made, and not yet locked, by a run starting now: only an old one is cut off
-            if time.time() - entry.stat(follow_symlinks=False).st_mtime > 600:
-                shutil.rmtree(entry.path, ignore_errors=True)
+            with suppress(FileNotFoundError):
+                if time.time() - entry.stat(follow_symlinks=False).st_mtime > 600:
+                    shutil.rmtree(entry.path, ignore_errors=True)
             continue
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -168,9 +170,10 @@ def _ends_cut_off_runs(root: Path) -> None:
             os.close(fd)
             continue  # a run is going on in it: not ours to touch
         try:
-            for child in os.scandir(entry.path):
-                if child.is_dir(follow_symlinks=False):
-                    _end_tmux(Path(child.path))  # a tmux server the cut-off test left is ended first
+            with suppress(FileNotFoundError):
+                for child in os.scandir(entry.path):
+                    if child.is_dir(follow_symlinks=False):
+                        _end_tmux(Path(child.path))  # a tmux server the cut-off test left is ended first
             shutil.rmtree(entry.path, ignore_errors=True)
         finally:
             os.close(fd)
@@ -213,8 +216,11 @@ def run_folder() -> Path:
         root = root_of_tests(tempfile.gettempdir())
         _ends_cut_off_runs(root)
         _run = Path(tempfile.mkdtemp(prefix='r', dir=root))  # short: a tmux socket's path has a limit
-        _run_lock = os.open(_run / 'lock', os.O_RDWR | os.O_CREAT, 0o600)
+        # Locked first, and only then named `lock`: a `lock` that nobody holds is always of a run that was cut
+        # off, and never of one that is starting (KAI-437).
+        _run_lock = os.open(_run / 'lock.new', os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(_run_lock, fcntl.LOCK_EX)
+        os.rename(_run / 'lock.new', _run / 'lock')
         os.environ[RUN_ENV] = str(_run)
         atexit.register(_end_run, _run)
     tempfile.tempdir = str(_run)  # what tempfile makes with no folder given goes in this run's folder
@@ -363,10 +369,11 @@ def access(
     )  # fmt: skip
 
     def sign(kid: str = 'one', **other: object) -> str:
-        """`exp=None` leaves the end out altogether: a token with no end."""
+        """Good for an hour, far longer than any test: it ends by the clock, and with a minute it ended in the
+        middle of a test on a busy machine (KAI-431). `exp=None` leaves the end out altogether."""
         says = {
             'email': 'Ada@example.com', 'aud': 'aud', 'iss': 'https://team.cloudflareaccess.com',
-            'exp': time.time() + 60, **other,
+            'exp': time.time() + 3600, **other,
         }  # fmt: skip
         kept = {name: value for name, value in says.items() if value is not None}
         return jwt.encode(kept, private, algorithm='RS256', headers={'kid': kid})
