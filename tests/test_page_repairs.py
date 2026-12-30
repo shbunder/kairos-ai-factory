@@ -293,7 +293,7 @@ def test_who_is_at_work_puts_a_session_on_an_off_machine_in_a_group_of_its_own(
         'let one = [...document.querySelectorAll("nav a.item")]'
         '.find((a) => a.textContent.includes("KAI-302"));'
         ' while (one.tagName !== "H2") one = one.previousElementSibling;'
-        ' return one.textContent;'
+        ' return one.firstChild.textContent;'  # the name of the group, without its count
     )
     assert page.js(f'(() => {{ {group} }})()') == 'On a machine that is off'
 

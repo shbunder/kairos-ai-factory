@@ -97,6 +97,26 @@ def test_a_reset_of_late_december_read_in_january_is_the_past_one() -> None:
     assert _when('Dec 31 at 11pm (Europe/Brussels)', utc(2027, 1, 1, 12)) == utc(2026, 12, 31, 22)
 
 
+@pytest.mark.parametrize('text', ['Jan 1, 2027, 2am (UTC)', 'Jan 1, 2027 at 3am (Europe/Brussels)'])
+def test_a_reset_with_a_year_is_read_and_gives_the_week(text: str) -> None:
+    """As Claude Code wrote it on two machines on 29 December 2026."""
+    read = utc(2026, 12, 29, 12)
+    assert _when(text, read) == utc(2027, 1, 1, 2)
+    lines = _plan_lines(f'Current week (all models): 59% used · resets {text}', read)
+    assert lines[0]['reset_at'] == utc(2027, 1, 1, 2)
+    (week,) = _windows(lines, read)
+    assert (week['window'], week['used'], week['resets']) == ('week', 59, utc(2027, 1, 1, 2))
+
+
+def test_a_year_that_is_given_is_used_also_when_another_is_nearer() -> None:
+    assert _when('Jan 1, 2026, 2am (UTC)', utc(2026, 12, 29)) == utc(2026, 1, 1, 2)
+    assert _when('Jan 1, 2029 at 3am (Europe/Brussels)', utc(2026, 12, 29)) == utc(2029, 1, 1, 2)
+
+
+def test_a_day_that_the_given_year_does_not_have_gives_no_reset() -> None:
+    assert _when('Feb 29, 2027, 2am (UTC)', utc(2027, 2, 25)) is None
+
+
 def test_a_zone_this_machine_does_not_know_gives_no_reset() -> None:
     line = 'Current week (all models): 59% used · resets Dec 25 at 3am (Nowhere/Town)'
     assert _when('Dec 25 at 3am (Nowhere/Town)', READ_AT) is None
@@ -519,16 +539,23 @@ def test_the_overview_carries_the_note_for_the_owner(hub: Hub, store: Store, res
     assert 'has no readable window' in shown['reserve_gap']
 
 
-def test_the_mac_reset_is_read_and_the_reserve_holds_on_it(
-    store: Store, reserved: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ('resets', 'read'),
+    [
+        ('Dec 25 at 3am (Europe/Brussels)', utc(2026, 12, 19, 2)),
+        ('Jan 1, 2027 at 3am (Europe/Brussels)', utc(2026, 12, 26, 2)),
+        ('Jan 1, 2027, 2am (UTC)', utc(2026, 12, 26, 2)),
+    ],
+)
+def test_the_reset_is_read_and_the_reserve_holds_on_it(
+    store: Store, reserved: str, monkeypatch: pytest.MonkeyPatch, resets: str, read: float
 ) -> None:
-    """A Mac whose Claude Code writes `Dec 25 at 3am (Europe/Brussels)`: its week is a window, and the reserve
-    holds on it. At 90% used, with six days left, the reserve is 17%; ten percent is left."""
-    read = utc(2026, 12, 19, 2)
+    """However Claude Code writes the reset, its week is a window, and the reserve holds on it. At 90% used,
+    with six days left, the reserve is 17%; ten percent is left."""
     for name, module in list(sys.modules.items()):  # every part of the floor that reads the clock as `now`
         if name.startswith('kairos.floor.') and getattr(module, 'now', None) is now:
             monkeypatch.setattr(module, 'now', lambda: read)
-    text = 'Current week (all models): 90% used · resets Dec 25 at 3am (Europe/Brussels)'
+    text = f'Current week (all models): 90% used · resets {resets}'
     floor_sessions.hello(
         store,
         'box',

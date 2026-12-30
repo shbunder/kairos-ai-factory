@@ -303,12 +303,14 @@ def stuck(store: Store, one: Row, every: list[Row]) -> Row | None:
             'last_at': 0,
         }
     last = store.one(
-        'SELECT kind, text, at FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
+        'SELECT kind, text, at, step FROM session_log WHERE session = ? ORDER BY id DESC LIMIT 1', one['id']
     )
     since = max(one['started'], one['at_work'], last['at'] if last else 0.0)
     if now() - since < SILENT:
         return None
-    step = last if last and last['kind'] == 'tool' else {'text': '', 'at': 0}
+    # what a step gave back is no step that may still run
+    running = last and last['kind'] == 'tool' and last['step'] not in OUTCOMES
+    step = last if running else {'text': '', 'at': 0}
     return {
         'how': 'silent', 'since': since, 'last': _cut_short(step['text'], SAID_LINE), 'last_at': step['at'],
     }  # fmt: skip
@@ -369,7 +371,11 @@ def one_session(store: Store, who: Who, id: str) -> Row:
     said = log(store, who, id)  # first: it says no to whoever may not see this session
     every = machines(store)
     one = _placed(store, crew.shown(store, crew.as_seen(who, session(store, id))), every)
-    return {**_offer(one), 'log': said, 'stuck': stuck(store, one, every)}
+    ticket = one['ticket'] and store.one(
+        'SELECT title FROM tickets WHERE project = ? AND key = ?', one['project'], one['ticket']
+    )
+    about = ticket['title'] if ticket else ''  # the title of its ticket, as in the list (`sessions`)
+    return {**_offer(one), 'about': about, 'log': said, 'stuck': stuck(store, one, every)}
 
 
 def _check_may_start(who: Who) -> None:
@@ -923,18 +929,30 @@ def _hear_lines(store: Store, one: Row, news: Row) -> None:
         return bool(store.one('SELECT 1 FROM session_log WHERE session = ? AND mark = ?', one['id'], mark))
 
     told = [
-        {**line, 'mark': str(line.get('mark') or '')[:100]}
+        {**line, 'mark': str(line.get('mark') or '')[:100], 'step': _step(line.get('step'))}
         for line in news.get('lines') or []
         if type(line) is dict and _fits(line.get('kind'), NAME) and type(line.get('text')) is str
     ]  # a line that is no text, or no kind, is left out
     old = {line['mark'] for line in told if line['mark'] and known(line['mark'])}
     for line in told:
         if line['mark'] not in old:
-            _hear_line(store, one, line['kind'], line['text'], line['mark'])
+            _hear_line(store, one, line['kind'], line['text'], line['mark'], line['step'])
 
 
-def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '') -> None:
-    _log(store, one['id'], kind, text, mark=mark)  # cut to LOG there, and it says so
+OUTCOMES = (
+    'failed',
+    'passed',
+)  # the kinds of step that say what a step gave back (runner/agents/claude_code.py)
+
+
+def _step(told: Any) -> str:
+    """The kind of step a runner names for a line, as a word the page may know; any other word is kept, and
+    the page counts it with the other steps."""
+    return told if _fits(told, NAME) else ''
+
+
+def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '', step: str = '') -> None:
+    _log(store, one['id'], kind, text, mark=mark, step=step)  # cut to LOG there, and it says so
     # Its runner ended its program, silent after its input was closed: its ticket says so.
     if kind == SILENCED and one['project'] and one['ticket']:
         tickets.note(store, one['project'], one['ticket'], SILENCED, _cut_to(text, LOG), _itself(one))

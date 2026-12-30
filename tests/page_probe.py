@@ -10,11 +10,10 @@ import functools
 import http.server
 import json
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
-from chrome import PATIENT, SETTLE, Chromium, PageServer, answer, devtools, settled
+from chrome import PATIENT, SETTLE, Chromium, PageServer, answer, devtools, settled, wait_true
 from websockets.sync.client import ClientConnection
 
 from kairos.hub import WEB
@@ -99,10 +98,7 @@ class Probe:
         return reply['result'].get('value')
 
     def wait(self, expression: str, seconds: float = PATIENT) -> None:
-        deadline = time.time() + seconds
-        while not self.js(f'!!({expression})'):
-            assert time.time() < deadline, f'never true: {expression}'
-            time.sleep(0.05)
+        wait_true(self.js, expression, seconds)
 
     def show(self, view: str, props: dict[str, Any], fixtures: dict[str, Any]) -> None:
         """Draws `view` with `props`; `fixtures` answers the page's own fetches, by the path after /api/."""

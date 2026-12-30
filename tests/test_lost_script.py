@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import PATIENT, Chromium, PageServer, answer, devtools, needs_chromium
+from chrome import Chromium, CutOff, PageServer, answer, devtools, needs_chromium, wait_true
 from websockets.sync.client import ClientConnection
 
 from kairos import page
@@ -108,10 +108,7 @@ class Tab:
         return None if 'exceptionDetails' in reply else reply['result'].get('value')
 
     def wait(self, expression: str) -> None:
-        deadline = time.monotonic() + PATIENT
-        while not self.js(f'!!({expression})'):
-            assert time.monotonic() < deadline, f'never true: {expression}'
-            time.sleep(0.05)
+        wait_true(self.js, expression)
 
     def open(self) -> None:
         self.send('Page.navigate', url=self.address + '/p/thing/board')
@@ -178,6 +175,52 @@ def test_a_script_always_lost_says_so_after_one_try_and_the_button_brings_it(
     tab.tap('.lost button')
     tab.wait(DRAWN)
     assert (served[0].pages, tab.js(f'!!{SAYS}')) == (3, False)
+
+
+def test_a_question_cut_off_by_the_page_loading_again_is_asked_again(
+    tab: Tab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tab.open()
+    tab.wait(DRAWN)
+    ask = tab.js
+    ends: list[str] = []
+
+    def cut_off_once(expression: str) -> Any:
+        try:
+            # The first question is still open when the page goes: Chromium itself cuts it off.
+            got = ask(expression if ends else 'new Promise(() => location.reload())')
+        except CutOff:
+            ends.append('cut off')
+            raise
+        ends.append('answered')
+        return got
+
+    monkeypatch.setattr(tab, 'js', cut_off_once)
+    tab.wait(DRAWN)
+    assert (ends[0], ends[-1]) == ('cut off', 'answered')
+
+
+def test_a_question_cut_off_each_time_fails_when_the_wait_is_over() -> None:
+    def cut_off(expression: str) -> Any:
+        raise CutOff(expression)
+
+    with pytest.raises(AssertionError, match='never true: thing'):
+        wait_true(cut_off, 'thing', seconds=0.2)
+
+
+def test_another_error_of_the_browser_fails_the_wait_at_once(
+    tab: Tab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def of_no_page(expression: str) -> Any:
+        asked.append(expression)
+        return tab.send('Runtime.evaluate', expression=expression, contextId=99_999)
+
+    monkeypatch.setattr(tab, 'js', of_no_page)
+    with pytest.raises(AssertionError, match=r'-32000.*Cannot find context'):  # the same number, other words
+        tab.wait(DRAWN)
+    assert len(asked) == 1
 
 
 @pytest.mark.parametrize(('width', 'height'), [(390, 844), (1440, 900)])
