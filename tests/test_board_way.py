@@ -169,3 +169,17 @@ def test_the_wall_counts_what_history_counts_as_finished(store: Store, project: 
     counted = {day['day']: day['n'] for day in days}
     assert {day['day']: day['n'] for day in wall['days'] if day['n']} == counted == {today: 2}
     assert [one['key'] for one in wall['days'][-1]['tickets']] == ['T-2', 'T-1']  # the last finished first
+
+
+def test_the_page_of_a_ticket_has_the_same_way_and_hold_as_the_board(store: Store, project: str) -> None:
+    """KAI-392: the ticket's own page draws the line of the board from what the hub says of that ticket."""
+    _project(store, project, FLOW)
+    for key, state, at in (('T-1', 'building', 1), ('T-2', 'built', 1)):
+        _ticket(store, project, key, state, at)
+    _ticket(store, project, 'T-3', 'ready')
+    asks.add(store, Who('agent', 'builder', project, 'over'), project, 'Blue or green?', ticket='T-3')
+    rows = {row['key']: row for row in board.board(store, OWNER, project, drawn=True)}
+    for key in ('T-1', 'T-2', 'T-3'):
+        one = board.ticket(store, OWNER, project, key)
+        assert (one['way'], one['held']) == (rows[key]['way'], rows[key]['held']), key
+    assert board.ticket(store, OWNER, project, 'T-3')['held'] == 'you'

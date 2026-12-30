@@ -106,9 +106,9 @@ body { background: var(--lowest); overflow: hidden; }
 .way .wire { left: 0; right: 0; height: 1px; background: var(--line); } .way .behind { left: 0; height: 3px; border-radius: 2px; background: var(--faint); }
 .way .stone { width: 16px; height: 12px; } .way .wave { width: calc(100% / var(--steps) - 6px); max-width: 54px; }
 .back { display: inline-block; width: 3px; height: 18px; border-radius: 1px; background: var(--trouble); }
-.step-names { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); padding-left: 6px; margin-right: -6px; white-space: nowrap; } .step-names > span { overflow: hidden; text-overflow: ellipsis; padding-right: 2px; }
-.day-wall { display: flex; justify-content: space-between; } .day { display: flex; flex-direction: column; align-items: center; width: 34px; border-radius: 6px; }
-.day .pile { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: 2px; width: 34px; height: 96px; } .day .name { padding-top: 6px; white-space: nowrap; color: var(--dim); } .day.on .name { color: var(--text); font-weight: 600; } .day:hover .name { color: var(--text); }
+.step-names { display: grid; grid-template-columns: repeat(var(--steps), minmax(0, 1fr)); padding-left: 6px; margin-right: -6px; white-space: nowrap; } .step-names > span { overflow: hidden; text-overflow: ellipsis; margin-right: 8px; } /* room between two names, so none touches the next */
+.day-wall { display: flex; justify-content: space-between; align-items: flex-end; } .day { display: flex; flex-direction: column; align-items: center; width: 34px; border-radius: 6px; }
+.day .pile { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: 2px; width: 34px; } /* as high as its stones: a quiet week leaves no empty room above the wall */ .day .name { padding-top: 6px; white-space: nowrap; color: var(--dim); } .day.on .name { color: var(--text); font-weight: 600; } .day:hover .name { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .wave { animation: none; } }
 
 /* The board: Next, On its way and Done side by side, On its way the widest. One part scrolls, not each column. */
@@ -128,7 +128,7 @@ body { background: var(--lowest); overflow: hidden; }
 .held.still h3 > span:first-child { color: var(--trouble); } .held .reason { padding: 0 12px 4px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .next-row { display: flex; flex-wrap: wrap; column-gap: 10px; padding: 6px 12px; } .next-row .title { flex: 1; } .next-row .key { flex: none; } .next-row .reason { flex: 1 0 100%; padding: 0; font-size: 14px; }
 .tiers .more { display: flex; padding: 6px 12px; text-align: left; } .tiers .more:hover { color: var(--text); }
-.ways { position: relative; --way: clamp(240px, calc(var(--steps) * 60px), 480px); }
+.ways { position: relative; --way: clamp(240px, calc(var(--steps) * 72px), 480px); }
 .ways .way-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--way) 48px; gap: 16px; align-items: center; }
 .ways .step-head { padding: 14px 12px 6px; color: var(--dim); } .ways .step-head.phone { display: none; }
 .ways a.way-row { min-height: 52px; padding: 6px 12px; } .ways .way-what { display: flex; flex-direction: column; min-width: 0; } .ways .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -165,13 +165,31 @@ body { background: var(--lowest); overflow: hidden; }
 /* Dialogs, menus */
 .holds { position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .holds[hidden] { display: none; }
-/* A ticket: what it is, and beside that the facts about it. With too little room the facts stand under it. */
+/* A ticket (design/mock-up/ticket-drawn): the way back, the title, its way as on the board and larger, what waits for
+   you, the text and what happened; beside it the facts, and with too little room under it. Edit opens every field. */
 .ticket { flex: 1; display: flex; flex-direction: column; overflow: hidden; } .ticket > .scroll { container-type: inline-size; }
-.sheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; max-width: 720px; margin: 0 auto; padding: 28px 28px 64px; align-content: start; }
-.what { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; } .what .md { font-size: 14px; line-height: 22px; }
-.what h1 { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; } .rest { display: grid; gap: 28px; } .sheet .item.run { margin: 0 -10px; width: auto; }
-.its { display: grid; gap: 2px; border: 0; padding: 0; margin: 0; align-content: start; } .its .lab { grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px; } .its .field { background-color: transparent; border-color: transparent; min-height: 32px; text-overflow: ellipsis; } .its .field:hover:enabled { background-color: var(--state); } .its .field:focus { border-color: var(--text); }
-@container (min-width: 840px) { .sheet:not(.one) { grid-template: 'what its' auto 'rest its' 1fr / minmax(0, 1fr) 260px; gap: 32px 56px; max-width: 1080px; } .what { grid-area: what; } .its { grid-area: its; padding-top: 2px; } .rest { grid-area: rest; } }
+.sheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 720px; margin: 0 auto; padding: 10px 32px 64px; align-content: start; }
+.sheet .top-of { display: flex; align-items: center; gap: 8px; min-height: 44px; } .back-to { display: inline-flex; align-items: center; min-height: 32px; } .back-to:hover { color: var(--text); }
+.what { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.what h1 { font-size: 24px; line-height: 32px; font-weight: 600; overflow-wrap: anywhere; }
+.line-of { padding-top: 2px; } .line-of .names-of { padding-bottom: 4px; color: var(--dim); } .line-of .step-names { padding: 0; margin: 0; } .line-of .step-names > span { text-align: center; margin: 0 4px; }
+.line-of .step-names > .here { font-weight: 600; } .line-of .step-names > .here:not(.c-bronze) { color: var(--text); } .line-of .way .wave { max-width: 96px; } .line-of > p { padding-top: 6px; }
+.what .why { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; } .what .why svg { flex: none; align-self: center; }
+.waits-here { display: flex; align-items: center; gap: 16px; padding: 14px 14px 14px 18px; border-radius: 12px; background: var(--container); }
+.waits-here > .grow { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; } .waits-here b { font-size: 16px; line-height: 24px; font-weight: 600; } .waits-here .btn { flex: none; height: 36px; padding: 0 16px; border-radius: 9px; }
+.what .text { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; } .what .text .md { font-size: 16px; line-height: 26px; } .what .text h2 { padding-top: 6px; font-size: 16px; line-height: 26px; font-weight: 600; }
+.happened { padding-top: 12px; display: flex; flex-direction: column; } .happened h2 { padding-bottom: 6px; font-size: 16px; line-height: 24px; font-weight: 600; }
+.when-what { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 12px; padding: 7px 0; } .when-what .told { overflow-wrap: anywhere; } .when-what .told .md { display: inline; } .when-what .told .md > p { display: inline; }
+.happened .earlier { align-self: flex-start; min-height: 28px; padding-top: 8px; } .happened .earlier:hover { color: var(--text); } .happened form { margin-top: 14px; }
+.about-it { display: flex; flex-direction: column; min-width: 0; padding-top: 4px; }
+.fact { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 6px 0; } .fact > span:last-child { overflow-wrap: anywhere; }
+.more-word { align-self: flex-start; min-height: 28px; margin-top: 8px; } .more-word:hover, .more-word[aria-expanded=true] { color: var(--text); }
+.more-about { display: grid; gap: 20px; padding-top: 14px; } .more-about .spent { margin: 0; } .more-about .part > h2 { margin-bottom: 4px; }
+.sheet .form .pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 16px; }
+.sheet .item.run { margin: 0 -10px; width: auto; }
+@container (min-width: 900px) { .sheet:not(.one) { grid-template: 'top top' auto 'what about' 1fr / minmax(0, 680px) 280px; gap: 0 96px; max-width: 1120px; padding-top: 10px; } .sheet:not(.one) .top-of { grid-area: top; padding-bottom: 8px; } .what { grid-area: what; } .about-it { grid-area: about; } }
+@container (min-width: 900px) and (max-width: 1080px) { .sheet:not(.one) { gap: 0 48px; grid-template-columns: minmax(0, 1fr) 260px; } }
+@container (max-width: 640px) { .sheet { padding: 4px 16px 48px; gap: 16px; } .what { gap: 16px; } .what .text { gap: 12px; padding-top: 0; } .when-what { grid-template-columns: 72px minmax(0, 1fr); } .back-to, .more-word, .happened .earlier { min-height: 44px; } .about-it { padding-top: 12px; } }
 .part > h2 { font-size: 14px; font-weight: 600; color: var(--dim); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
 .veil { position: fixed; inset: 0; z-index: 40; background: oklch(8% .005 215 / .6); display: grid; justify-items: center; align-items: start; padding: 12vh 16px 16px; }
 .dialog { width: min(620px, 100%); max-height: 76vh; overflow: auto; background: var(--container); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--float); }
@@ -189,7 +207,7 @@ body { background: var(--lowest); overflow: hidden; }
 
 /* History: a day is one sentence with its rows under it, and a row opens in its place. The button lies over the row,
    and once it is open only over its first line, so that the text can be selected. */
-.scroll:has(> .history) { scrollbar-gutter: stable; } .history { max-width: 924px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.scroll:has(> .history) { scrollbar-gutter: stable; } .history { max-width: 924px; padding-top: 12px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
 
 .past { padding-top: 26px; } .past > h2 { margin: 0 0 6px; padding: 0 12px; font: inherit; color: var(--dim); }
 .event { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 9px 12px; border-radius: 8px; } .event:hover { background: var(--state); } .event.open { margin: 4px 0; padding: 12px; border-radius: 10px; background: var(--container); }
@@ -197,7 +215,7 @@ body { background: var(--lowest); overflow: hidden; }
 .event .told { display: grid; gap: 6px; overflow-wrap: anywhere; } .event .told p { white-space: pre-wrap; } .event b { font-weight: 600; } .event .md { line-height: 20px; } .event .told :is(a, .btn) { position: relative; }
 .event[data-kind=other]:not(.open) .told > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .event .does { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; } .event .btn { background: none; }
-.wall-of-days { padding: 16px 12px 8px; } .history .newest { display: block; width: 100%; min-height: 36px; margin-top: 18px; padding: 8px 12px; border-radius: 8px; color: var(--dim); text-align: left; } .history .newest:hover { background: var(--state); }
+.wall-of-days { padding: 0 12px 8px; } /* no more room above it than above the first line of other pages */ .history .newest { display: block; width: 100%; min-height: 36px; margin-top: 18px; padding: 8px 12px; border-radius: 8px; color: var(--dim); text-align: left; } .history .newest:hover { background: var(--state); }
 .past .further { display: block; width: 100%; min-height: 36px; padding: 8px 12px; border-radius: 8px; color: var(--dim); } .past .further:hover { background: var(--state); }
 
 /* Lists with a detail beside them */
