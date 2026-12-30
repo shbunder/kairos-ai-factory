@@ -395,6 +395,38 @@ def test_pictures_of_the_commit_before_do_not_stand_in_for_those_of_the_new_one(
         _hand_in(store)
 
 
+def _asked_about_a_look(store: Store) -> None:
+    """The builder handed in on c1 with a picture named First, and the owner is asked how it looks."""
+    _machine(store, 'box', BOX)
+    _checked_by(store, LOOK)
+    _ticket(store, 'T-1')
+    _head(store, 'box', 'story/T-1', 'c1')
+    _hand_in(store, shown=[{**_shot(store), 'name': 'First'}])
+    phases.tick(store)
+
+
+def test_a_second_question_about_a_commit_shows_its_newest_pictures(store: Store, project: str) -> None:
+    _asked_about_a_look(store)
+    assert [[one['name'] for one in ask['pictures']] for ask in _open(store)] == [['First']]
+    _answer(store, 'Change something: show the other page')
+    phases.tick(store)
+    _hand_in(store, shown=[{**_shot(store), 'name': 'Second'}])  # c1 is right, the pictures were not
+    store.set('tickets', {'project': 'thing', 'key': 'T-1'}, phase_steps=_right_on(store, 'c1'))
+    phases.tick(store)
+    (ask,) = _open(store)
+    assert ask['pictures_of'] == 'c1' and [one['name'] for one in ask['pictures']] == ['Second']
+
+
+def test_a_question_about_a_look_is_taken_away_when_its_step_becomes_a_plain_yes(
+    store: Store, project: str
+) -> None:
+    _asked_about_a_look(store)
+    assert [ask['options'] for ask in _open(store)] == [['Looks good', 'Change something']]
+    _checked_by(store, OWNERS)
+    phases.tick(store)
+    assert [ask['options'] for ask in _open(store)] == [['Yes', 'No']]
+
+
 def test_a_look_needs_an_agent_before_it(store: Store, project: str) -> None:
     with pytest.raises(Refused, match='no agent works before it'):
         _set(store, {'checking': {'steps': [LOOK], 'back': 'building'}})
