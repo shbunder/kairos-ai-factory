@@ -1,11 +1,12 @@
 """Finished branches (KAI-208): which ones the machines may remove, and the list of what was removed.
 
 A branch may go when all of this holds: Kairos named it, every ticket on it is closed, nobody works on it
-and no command runs on it or waits to (`_held`), and every commit of it, on each machine and on the server,
-is itself on the main branch (`_free`). Work that came to main as another commit, or that is only on another
-branch the project lists, keeps its branch. The runner looks at the commits and at its folders once more
-before it removes anything (`Workspaces.remove` in runner/workspace.py), and only after the hub took its
-report: by what it reported a closed ticket stays proven when its branch is gone.
+and no command runs on it or waits to (`_held`), every commit of it, on each machine and on the server, is
+itself on the main branch, and no machine has changes in its folder that are not committed (`_free`). Work
+that came to main as another commit, or that is only on another branch the project lists, keeps its branch.
+The runner looks at the commits and at its folders once more before it removes anything (`Workspaces.remove`
+in runner/workspace.py), and only after the hub took its report: by what it reported a closed ticket stays
+proven when its branch is gone.
 
 What is gone is kept in `removed_branches` with its last commit. All of it is on main, so the commit stays,
 and the branch can be made again from it. One that somebody brought back at that commit is left alone.
@@ -42,6 +43,9 @@ def _free(store: Store, project: str, held: set[str], closed: set[str]) -> list[
     for name, here in seen.items():
         named = NAMED.fullmatch(name)
         if named is None or named[1] not in closed or name in held or any(one.get('back') for one in here):
+            continue
+        # Another machine would take it from the server while somebody still works on it here.
+        if any(data.get('dirty') for data in here):
             continue
         ones = [one for data in here for one in _commits(data)]
         # A machine that looked at main longer ago does not know yet that a commit is there: another one may.
@@ -125,10 +129,15 @@ def see(store: Store, project: str, before: dict[str, Row], after: dict[str, Row
 
 def removed(store: Store, who: Who, project: str) -> list[Row]:
     """The branches that were removed, the newest first, each with its last commit and its ticket. Not one
-    that was brought back."""
+    that a machine has at that commit now: it was brought back, or is not gone everywhere yet."""
     who.may_use(project)
     rows = store.all('SELECT name, data FROM branches WHERE project = ?', project)
-    back = {row['name'] for row in rows if row['data'].get('back')}
+    there = {
+        (row['name'], one.get('commit'))
+        for row in rows
+        if not row['data'].get('gone')
+        for one in _commits(row['data'])
+    }
     of = {
         row['branch']: row['key']
         for row in store.all(
@@ -141,5 +150,5 @@ def removed(store: Store, who: Who, project: str) -> list[Row]:
         {'name': row['name'], 'commit': row['commit_sha'], 'subject': row['subject'], 'at': row['at'],
          'ticket': of.get(row['name'])}
         for row in store.all(every, project)
-        if row['name'] not in back
+        if (row['name'], row['commit_sha']) not in there
     ]  # fmt: skip

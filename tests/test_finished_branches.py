@@ -90,6 +90,13 @@ def test_a_commit_on_another_machine_that_is_not_on_main_keeps_it(over: Store) -
     assert free(over) == [NAME]
 
 
+def test_changes_that_are_not_committed_on_one_machine_keep_it_on_every_other(over: Store) -> None:
+    says(over, seen(folder='/work/T-1', dirty=True), machine='mac')
+    assert free(over) == []  # or the box would take it from the server
+    says(over, seen(folder='/work/T-1'), machine='mac')
+    assert free(over) == [NAME]
+
+
 def test_an_open_ticket_keeps_its_branch(over: Store) -> None:
     over.set('tickets', {'project': 'thing', 'key': 'T-1'}, state='building')
     assert free(over) == [] and hub_runner._repos(over)[0]['closed'] == []
@@ -469,6 +476,19 @@ def test_a_branch_that_was_brought_back_is_left_alone(over: Store) -> None:
     assert free(over) == []  # and it stays so
     says(over, seen(commit='c2', at=2))  # it is worked on again, and that landed
     assert free(over) == [NAME] and removed(over) == [(NAME, 'c1', 'T-1')]
+
+
+def test_a_branch_that_was_brought_back_and_is_gone_again_is_in_the_list(over: Store) -> None:
+    for _ in range(2):  # each time somebody brings it back, and then deletes it by hand
+        says(over)
+        assert removed(over) == [(NAME, 'c1', 'T-1')]
+        says(over, seen())
+        assert removed(over) == [] and free(over) == []
+    says(over, seen(), machine='mac')
+    says(over)
+    assert removed(over) == []  # the mac still has it
+    says(over, machine='mac')
+    assert removed(over) == [(NAME, 'c1', 'T-1')]
 
 
 def test_who_may_not_see_the_project_does_not_see_the_list(people: People) -> None:

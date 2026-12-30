@@ -603,7 +603,8 @@ removes anything (`remove` in `src/kairos/runner/workspace.py`). A branch goes o
   it or waits to, and no line of the schedule names it.
 - **Nothing would be lost with its folder.** A folder with changes that are not committed is never touched, nor one
   with commits that are nowhere else, also when the branch was moved off them, as by an amend. The log of the runner
-  says why such a folder stays. Files that git ignores, such as an `.env`, go with the folder.
+  says why such a folder stays. Changes that one machine reports in the folder of a branch keep the branch on the
+  server and on every other machine too. Files that git ignores, such as an `.env`, go with the folder.
 - **Kairos named it**: `story/`, `gate/` or `group/` with the key of a ticket. A branch whose name somebody chose is
   theirs, and stays, also when a ticket is on it.
 
@@ -615,7 +616,8 @@ are open on its machine removes nothing.
 
 **To bring one back.** Settings, *Project*, lists under *Removed branches* each branch that is gone, with its last
 commit and the command that makes it again; the ticket names that commit too. The commit is on main, so it stays.
-Kairos leaves a branch that was brought back alone, until it has another commit.
+Kairos leaves a branch that was brought back alone, until it has another commit. When somebody deletes it again, it is
+back in the list.
 
 Of a closed ticket whose work is not on main, such as a dropped one, only the folder goes, once all of it is on the
 server. In a project with two branches it stays too.
