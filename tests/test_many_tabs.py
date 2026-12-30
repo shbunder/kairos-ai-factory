@@ -145,7 +145,9 @@ type Open = Callable[..., list[HubPage]]
 
 @pytest.fixture
 def tabs(store: Store, project: str, address: str, chromium: Chromium) -> Iterator[Open]:
-    """Opens tabs in one browser context until there are so many, each on a page of its own."""
+    """Opens tabs in one browser context until there are so many, each on a page of its own, and each in a
+    window of its own: in one browser context they share its connections and its worker as tabs in one window
+    do, and none stands behind another, which a busy Mac would hardly run (`HubPage`)."""
     # Ready: the board keeps ideas behind one word, with their number.
     tickets_write.add(store, OWNER, 'thing', 'Bread', key='T-1', body='Sourdough', state='ready')
     docs.save(store, OWNER, 'thing', 'plan', 'Bake at dawn', title='The plan')
@@ -156,7 +158,7 @@ def tabs(store: Store, project: str, address: str, chromium: Chromium) -> Iterat
         at = address.replace('127.0.0.1', host)
         for path in list(PAGES)[len(made) : many]:
             beside = made[0] if made else None
-            made.append(HubPage(chromium, at, store, beside=beside, first=SHORT + first))
+            made.append(HubPage(chromium, at, store, beside=beside, first=SHORT + first, window=True))
             made[-1].open(path)
         return made
 
