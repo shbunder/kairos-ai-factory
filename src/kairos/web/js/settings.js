@@ -74,11 +74,11 @@ function Project({ project, mine, change, set, overview, one: [open, press], par
     <${BranchesWithout} project=${project} machines=${overview.machines} shown=${part === 'branches'} />`;
 }
 
-const names = (text) => text.split(/[\s,]+/).filter(Boolean);
+const names = (text) => (text || '').split(/[\s,]+/).filter(Boolean);
 
 // The project's branches, and the one new tickets start from (KAI-320). One name, or none, is a project with one branch.
 function Branches({ s, set, open, press }) {
-  const [typed, setTyped] = useState((s.branches || []).join(' ') || s.branch);
+  const [typed, setTyped] = useState((s.branches || []).join(' ') || s.branch || '');
   const listed = names(typed);
   const put = (text) => {
     setTyped(text);
