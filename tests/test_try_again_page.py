@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chrome import Chromium, answer, devtools, needs_chromium
+from chrome import Chromium, answer, devtools, needs_chromium, wait_true
 from conftest import Floor, listening, until
 from fastapi.testclient import TestClient
 from websockets.sync.client import ClientConnection
@@ -42,6 +42,10 @@ class Page:
         out = self.send('Runtime.evaluate', expression=expression, returnByValue=True, awaitPromise=True)
         return out.get('result', {}).get('value')
 
+    def wait(self, expression: str) -> None:
+        """For a page that is still loading, which may load itself again: see `wait_true`."""
+        wait_true(self.js, expression)
+
     def shows(self, text: str) -> bool:
         return bool(self.js(f'document.body.innerText.includes({json.dumps(text)})'))
 
@@ -70,8 +74,8 @@ def browser(chromium: Chromium, store: Store, tmp_path: Path, cookie: str) -> It
 
                 def open_(path: str) -> Page:
                     page.send('Page.navigate', url=f'{url}{path}')
-                    until(lambda: page.js('document.readyState === "complete"'))
-                    until(lambda: page.shows('Builder'))
+                    page.wait('document.readyState === "complete"')
+                    page.wait('document.body.innerText.includes("Builder")')
                     return page
 
                 yield open_
