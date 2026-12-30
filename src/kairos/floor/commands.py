@@ -320,6 +320,13 @@ def head_of(store: Store, project: str, branch: str) -> str:
     return str(newest.get('commit') or '')
 
 
+def named_for(store: Store, project: str, branch: str) -> set[str]:
+    """Every commit a machine names for a branch, on or off: `head_of` picks one of them, and another one when
+    a machine goes off."""
+    rows = store.all('SELECT data FROM branches WHERE project = ? AND name = ?', project, branch)
+    return {str((row['data'].get('there') or row['data']).get('commit') or '') for row in rows} - {''}
+
+
 def branch_of(project: Row, line: Row) -> str:
     """The branch a line runs in: the one it names, or the project's."""
     return line['branch'] or project['settings']['branch']

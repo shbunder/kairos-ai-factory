@@ -134,7 +134,7 @@ class Running:
         older than what the session pushed (KAI-357). Not of a session that works outside this machine: its
         result names its own commit. `past`: that commit and those it builds on, by which the hub knows an
         older commit of the branch from one that somebody else pushed."""
-        if news.get('state') in ('turn', 'idle'):
+        if news.get('state') in ('turn', 'idle', 'ended'):  # `ended`: work elsewhere that was stopped
             from kairos.runner.workspace import past_of  # here: workspace imports this module
 
             if past := past_of(self.order.folder):
