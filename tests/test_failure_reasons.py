@@ -22,7 +22,9 @@ from kairos.who import OWNER
 
 
 def begun(it: Floor, key: str = 'T-1') -> str:
-    tickets_write.add(it.store, OWNER, 'thing', 'Paint', key=key)
+    """A session on a new ticket. The ticket says 'please take long', so the session, and a retry of it,
+    stays at work until the test ends it: else `working` is over before a slow test looks."""
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint please take long', key=key)
     return floor_sessions.start(it.store, OWNER, 'thing', key)['id']
 
 

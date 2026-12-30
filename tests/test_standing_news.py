@@ -20,7 +20,7 @@ def test_an_end_the_hub_missed_is_told_again_with_the_next_report(
 ) -> None:
     it = go()
     tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
     it.reaches(id, 'working')
     until(lambda: id in it.runner.running)
     real_post = it.runner.post
@@ -49,7 +49,7 @@ def test_lines_the_hub_missed_come_before_the_next_ones(
 ) -> None:
     it = go()
     tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
-    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
+    id = floor_sessions.start(it.store, OWNER, 'thing', 'T-1', words='please take long')['id']
     it.reaches(id, 'working')
     until(lambda: id in it.runner.running)
     real_post = it.runner.post
