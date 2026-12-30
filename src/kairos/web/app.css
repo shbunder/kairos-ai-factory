@@ -218,7 +218,9 @@ body { background: var(--lowest); overflow: hidden; }
 .event .told { display: grid; gap: 6px; overflow-wrap: anywhere; } .event .told p { white-space: pre-wrap; } .event b { font-weight: 600; } .event .md { line-height: 20px; } .event .told :is(a, .btn) { position: relative; }
 .event[data-kind=other]:not(.open) .told > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .event .does { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; } .event .btn { background: none; }
-.wall-of-days { padding: 0 12px 8px; } /* no more room above it than above the first line of other pages */ .history .newest { display: block; width: 100%; min-height: 36px; margin-top: 18px; padding: 8px 12px; border-radius: 8px; color: var(--dim); text-align: left; } .history .newest:hover { background: var(--state); }
+.wall-of-days { padding: 0 12px 8px; container-type: inline-size; } /* no more room above it than above the first line of other pages */ .history .newest { display: block; width: 100%; min-height: 36px; margin-top: 18px; padding: 8px 12px; border-radius: 8px; color: var(--dim); text-align: left; } .history .newest:hover { background: var(--state); }
+/* Too narrow for fourteen names side by side, as on a phone: one week above the other, each weekday under itself. */
+@container (max-width: 540px) { .wall-of-days .day-wall { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 12px; } .wall-of-days .day { width: 100%; min-height: 44px; justify-content: flex-end; } }
 .past .further { display: block; width: 100%; min-height: 36px; padding: 8px 12px; border-radius: 8px; color: var(--dim); } .past .further:hover { background: var(--state); }
 
 /* Lists with a detail beside them */
