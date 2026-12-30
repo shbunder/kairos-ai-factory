@@ -51,9 +51,9 @@ def test_a_refused_start_is_one_line_and_the_same_refusal_adds_none(
     assert lines(it, 'cleared') == []
 
     state['refuse'] = False
-    third = floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id']
-    it.reaches(third, 'working')
-    until(lambda: len(lines(it, 'cleared')) == 1)  # a start that goes through clears it, once
+    floor_sessions.start(it.store, OWNER, 'thing', 'T-1')
+    # A start that goes through clears it, once. The line stays; `working` is over in a moment.
+    until(lambda: len(lines(it, 'cleared')) == 1)
     assert lines(it, 'refused') == [said]
     assert 'no longer holds' in lines(it, 'cleared')[0]
 
@@ -66,9 +66,9 @@ def test_a_refusal_after_it_was_cleared_is_shown_again(
     tickets_write.add(it.store, OWNER, 'thing', 'Paint', key='T-1')
     it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id'], 'failed')
     state['refuse'] = False
-    it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-1')['id'], 'working')
+    floor_sessions.start(it.store, OWNER, 'thing', 'T-1')
     until(lambda: len(lines(it, 'cleared')) == 1)
     state['refuse'] = True
-    tickets_write.add(it.store, OWNER, 'thing', 'Paint again', key='T-2')  # T-1 is still at work
+    tickets_write.add(it.store, OWNER, 'thing', 'Paint again', key='T-2')  # T-1 may be at work
     it.reaches(floor_sessions.start(it.store, OWNER, 'thing', 'T-2')['id'], 'failed')
     assert len(lines(it, 'refused')) == 2  # a new refusal after a cleared one is news again
