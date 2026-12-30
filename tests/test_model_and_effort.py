@@ -229,7 +229,7 @@ def test_the_page_says_where_no_effort_is_taken(
             )
             page.js('window.old = true')
             page.send('Page.reload')
-            until(lambda: page.js("!window.old && document.querySelector('.set') !== null"))
+            page.wait("!window.old && document.querySelector('.set')")
             _open_builder(page)
             assert page.js('document.documentElement.scrollWidth <= innerWidth')
             _look(page, f'agents-{width}', theme)
