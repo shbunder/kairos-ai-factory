@@ -14,7 +14,9 @@ export function useOpen(name) {
     tells.add(again);
     return () => { tells.delete(again); open.delete(name); };
   }, [name]);
-  return [open.has(name), (on) => { if (on) open.set(name, open.get(name) || 0); else open.delete(name); tell(); }, open.get(name) || 0];
+  // It draws its own page too: a tap can come before the effect above has run, when `tells` does not hold it yet.
+  const set = (on) => { if (on) open.set(name, open.get(name) || 0); else open.delete(name); draw((n) => n + 1); tell(); };
+  return [open.has(name), set, open.get(name) || 0];
 }
 
 // Opens `name` on the page at `path`, or on this one. A page with something not saved may ask first whether it is
