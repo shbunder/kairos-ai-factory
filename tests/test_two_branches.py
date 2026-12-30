@@ -273,3 +273,11 @@ def test_a_project_with_one_branch_works_as_before(store: Store, project: str) -
     branches.tell_outside(store)
     branches.tell_outside(store)
     assert _asks(store) == [] and store.all('SELECT * FROM flow_tips') == []
+    # Its run proved m1, and its command put a commit of its own on main after it (m2, with m1 in it): as
+    # before, the run passed, for its commit is on main. Only a project that lists its branches asks for
+    # exactly the proven commit.
+    store.set('schedule', {'id': line['id']}, due=now() - 60)
+    schedule.start(store)
+    _hand_in(store, 'success', 'm1', _looked('', 'main', 'm1', 'm2'))
+    commands.settle_moves(store)
+    assert _latest(store)['state'] == 'done' and _latest(store)['payload']['verdict'] == 'judged'

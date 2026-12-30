@@ -482,7 +482,10 @@ names a branch the line may move (`src/kairos/schedule.py`, `src/kairos/floor/co
   Kairos checks that the commit of the run is on that branch on the server. It judges as for a command of a phase
   that moves a branch (below): only on what a machine saw of the server after the run ended, in one place for both
   (`src/kairos/floor/looks.py`). Until a machine has looked, the run waits for its verdict and the line does not
-  start again. If the commit is not there, the run failed, whatever the exit code said, and the board says why.
+  start again. If the commit is not there, the run failed, whatever the exit code said, and the board says why. In a
+  project that lists its branches, the branch must be at exactly the commit the run proved: what came onto the branch
+  it runs on meanwhile was not proven, so a run that moved it along failed too. A project with one branch asks only
+  that the commit is on the branch, as before.
 - **Where it runs**: only on a machine that takes the project's repository, speaks the same protocol as
   the hub (`PROTOCOL`), and is not under an install. The hub never runs code; the machine does.
 

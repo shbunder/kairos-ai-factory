@@ -476,8 +476,9 @@ def _line_outcome(store: Store, job: str) -> None:
 
 def settle_moves(store: Store) -> None:
     """Judges the commands of lines that succeeded and move a branch: the commit of the run must be on that
-    branch on the server, as a machine saw it after the run ended (`looks.differs`, as for a phase). Until one
-    has looked, the run waits. When it is not there, the run did not succeed, whatever the exit code said. A
+    branch on the server, as a machine saw it after the run ended (`looks.differs`, as for a phase), and in a
+    project that lists its branches it must be at exactly that commit (`_past_proven`). Until one has
+    looked, the run waits. When it is not there, the run did not succeed, whatever the exit code said. A
     command of a phase is not judged here (`phases.settle`)."""
     for row in store.all(
         "SELECT * FROM jobs WHERE kind = 'command' AND state = 'done'"
@@ -525,9 +526,10 @@ def _past_proven(store: Store, row: Row, commit: str) -> str:
     """Why the branch a line moved is not at exactly the commit the line proved, as a machine saw the server
     after the run; '' when it is, or when no machine said where it is (a runner from before). What came onto
     the branch it runs on meanwhile was not proven, so it must not be moved along: what was tested is what
-    moves (KAI-320)."""
+    moves (KAI-320). Only a project that lists its branches asks it: in one with a single branch the commit
+    being on the branch is enough, as before, since its command may add a commit of its own after it."""
     to, tip = row['payload']['to'], looks.tip_seen(store, row)
-    if not tip or tip == commit:
+    if not tip or tip == commit or not projects.get(store, row['payload']['project'])['settings']['branches']:
         return ''
     return (
         f'The command exited with code 0, but {to} is at commit {tip[:12]}, not at the commit it proved,'
