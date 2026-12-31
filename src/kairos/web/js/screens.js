@@ -6,8 +6,6 @@ import { useOpen } from './opened.js';
 import { Part, Flat } from './rows.js';
 import { html, useState, Icon, useData, act, day, Dialog, Problem, mayRule } from './lib.js';
 
-export const KIND_ICON = { panels: 'layout-dashboard', links: 'link' };
-
 export function Screen({ project, id }) {
   const [adding, setAdding] = useOpen(`link ${project.id}`);
   const { data: screen, error } = useData(`projects/${project.id}/screens/${id}`, project.id, ['screens']);

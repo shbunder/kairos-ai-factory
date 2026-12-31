@@ -44,14 +44,6 @@ function Report({ r, n, step, phase, close }) {
     <div class="row"><span class="grow"></span><button class="btn main-act">Close</button></div><//>`;
 }
 
-// The steps of a state's phase, each with its kind and its name: its agent, or the first line of its command. None
-// without a phase.
-export function stepsOf({ settings, team }, state) {
-  const spec = settings.phases?.[state];
-  if (!spec) return [];
-  const agent = (settings.agents || []).find((one) => one.id === settings.workers?.[state])?.name || 'An agent';
-  return steps(spec).map(({ kind, command, who, on }) => ({ kind, name: kind === 'agent' ? agent : kind === 'person' ? nameOf(team, who) : kind === 'wait' ? `Until it is on ${on}` : command.split('\n')[0] }));
-}
 export const OWNER = '@owner'; // as the hub names the owner (crew.OWNER)
 export const nameOf = (team, who) => (team || []).find((one) => one.id === who)?.name || (who === OWNER ? 'The owner' : 'Somebody who left');
 export const steps = (spec) => spec.steps || [{ kind: 'command', ...spec, back: undefined }];
