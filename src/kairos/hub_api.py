@@ -439,8 +439,9 @@ def _document_routes(hub: FastAPI, store: Store, door: Door) -> None:
         return docs.version(store, who, project, path, version)
 
     @hub.get('/api/projects/{project}/doc-name')
-    def name(project: str, path: str, who: Who = person) -> Row:
-        """Whether a new document may have this path. Not under `docs/`, where every word is a document."""
+    def name(project: str, path: str = '', who: Who = person) -> Row:
+        """Whether a new document may have this path. Not under `docs/`, where every word is a document.
+        `path` may be missing: who may come in is answered first, then that '' is no name."""
         docs.may_save(store, who, project, path)
         return {'ok': True}
 

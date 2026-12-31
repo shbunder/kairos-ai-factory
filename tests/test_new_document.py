@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 import pytest
 from chrome import Chromium
+from conftest import People
 from hub_page import HubPage
 from test_asks_stay import needs_chromium
 
@@ -82,3 +83,8 @@ def test_the_name_is_refused_as_the_document_is(store: Store, project: str, name
         docs.may_save(store, OWNER, project, name)
     with pytest.raises(Refused, match='A document path is like'):
         docs.save(store, OWNER, project, name, 'text')
+
+
+def test_a_question_without_a_name_is_refused_as_an_empty_name(people: People, project: str) -> None:
+    answer = people.invite('bob', thing='member').get('/api/projects/thing/doc-name')
+    assert (answer.status_code, answer.json()['said']) == (400, RULE)
