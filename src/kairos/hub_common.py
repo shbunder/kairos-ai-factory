@@ -3,9 +3,11 @@
 from typing import Annotated, Any
 
 from fastapi import Body, Depends, Request
+from pydantic import BeforeValidator
 
 from kairos.door import Door
 from kairos.errors import Refused
+from kairos.given import whole
 from kairos.who import Who
 
 LONGEST_ASK = 20_000
@@ -14,7 +16,9 @@ LONGEST_ASK = 20_000
 TEXT = {'text': str}
 
 
-type Json = Annotated[dict[str, Any], Body()]
+# The body of every request that has one, so what `whole` puts right is right in each route.
+type Json = Annotated[dict[str, Any], Body(), BeforeValidator(whole)]
+type JsonOrNone = Annotated[dict[str, Any] | None, Body(), BeforeValidator(whole)]
 
 
 def _counted(request: Request, door: Door) -> None:

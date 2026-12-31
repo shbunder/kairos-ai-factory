@@ -6,9 +6,9 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import Body, Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 
 from kairos import asks, landed, projects
 from kairos.door import Door
@@ -18,7 +18,7 @@ from kairos.floor import finished as floor_finished
 from kairos.floor import jobs as floor_jobs
 from kairos.floor import machines as floor_machines
 from kairos.floor import sessions as floor_sessions
-from kairos.hub_common import LONGEST_ASK, Json, _runner
+from kairos.hub_common import LONGEST_ASK, Json, JsonOrNone, _runner
 from kairos.store import Row, Store, now
 from kairos.who import Who
 
@@ -101,9 +101,7 @@ def _runner_routes(hub: FastAPI, store: Store, door: Door) -> None:
         }
 
     @hub.post('/api/runner/take')
-    async def take(
-        request: Request, told: Annotated[dict[str, Any] | None, Body()] = None, name: str = machine
-    ) -> list[Row]:
+    async def take(request: Request, told: JsonOrNone = None, name: str = machine) -> list[Row]:
         """Waits up to twenty seconds for work, so a job starts at once without asking all the time. Only the
         newest call of a machine gets work: an older one gives up (see `Takes`). `commands`: the commands the
         runner holds; a take without it holds none known, so no command taken before is offered again."""
