@@ -1,5 +1,5 @@
 // The project's documents: a tree beside the text, every version kept.
-import { html, useState, useMemo, useEffect, Icon, useData, call, act, go, ago, moment, Markdown, remembered, toast, Dialog, Problem, mayChange, mayRule, useTyped } from './lib.js';
+import { html, useState, useMemo, useEffect, useRef, Icon, useData, call, act, go, ago, moment, Markdown, remembered, toast, Dialog, Problem, mayChange, mayRule, useTyped } from './lib.js';
 import { Changed, MINE, LATE } from './changed.js';
 import { Screen } from './screens.js';
 
@@ -36,14 +36,27 @@ export function Docs({ project, part, overview, links }) {
       <${Folder} node=${tree} open=${open} base=${base} project=${project.id} />
       ${'links'.includes(find.toLowerCase()) && html`<h2 class="cap">Elsewhere</h2><a class="item ${links ? 'on' : ''}" aria-current=${links ? 'page' : undefined} href=${`/p/${project.id}/screens/links`}>Links</a>`}</nav>
     <section>${links ? html`<${Screen} project=${project} id="links" />` : open ? html`<${Doc} key=${open} project=${project} path=${open} base=${base} me=${overview.me?.id} />` : html`<div class="page"><div class="empty"><h2>Pick a document</h2><p>Every version is kept, whoever wrote it. Sessions read and write the same documents.</p></div></div>`}</section>
-    ${adding && html`<${NewDoc} base=${base} close=${() => setAdding(false)} />`}</div>`;
+    ${adding && html`<${NewDoc} project=${project} base=${base} close=${() => setAdding(false)} />`}</div>`;
 }
 
-function NewDoc({ base, close }) {
+// The hub has the rule for a name. It is asked before the text is written, and what it refuses stays here to be changed.
+function NewDoc({ project, base, close }) {
   const [path, set] = useState('');
-  return html`<${Dialog} title="New document" close=${close} onSubmit=${() => { close(); go(`${base}/${path}?new`); }}>
-    <label class="lab"><span>Where it goes</span><input class="field mono" placeholder="decisions/why-we-use-sqlite" value=${path} onInput=${(e) => set(e.target.value.replace(/\s+/g, '-'))} /></label>
-    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!path}>Write it</button></div><//>`;
+  const [refused, setRefused] = useState('');
+  const [asking, setAsking] = useState(false);
+  const here = useRef(true); // closed while the hub was asked: the answer then leads nowhere
+  useEffect(() => () => { here.current = false; }, []);
+  const write = async () => {
+    if (asking) return;
+    setAsking(true);
+    try { await call('GET', `projects/${project.id}/doc-name?path=${encodeURIComponent(path)}`); }
+    catch (problem) { setRefused(problem.message); setAsking(false); return; }
+    if (here.current) { close(); go(`${base}/${path.split('/').map(encodeURIComponent).join('/')}?new`); }
+  };
+  return html`<${Dialog} title="New document" close=${close} onSubmit=${write}>
+    <label class="lab"><span>Where it goes</span><input class="field mono" placeholder="decisions/why-we-use-sqlite" aria-invalid=${refused ? 'true' : undefined} aria-describedby=${refused ? 'refused-name' : undefined} readOnly=${asking} value=${path} onInput=${(e) => { set(e.target.value.replace(/\s+/g, '-')); setRefused(''); }} /></label>
+    ${refused && html`<p id="refused-name" class="c-trouble" role="alert">${refused}</p>`}
+    <div class="row"><span class="grow"></span><button type="button" class="btn quiet" onClick=${close}>Cancel</button><button class="btn main-act" disabled=${!path || asking}>Write it</button></div><//>`;
 }
 
 function Doc({ project, path, base, me }) {
