@@ -1,6 +1,7 @@
 """What comes in from outside, before anything uses it: only the fields that were asked for, each of the type
 it must have."""
 
+import re
 from typing import Any
 
 from kairos.errors import Refused
@@ -16,6 +17,23 @@ _CALLED = {
     bool: 'yes or no',
     dict: 'a set of named values',
 }
+
+
+# Half of a character pair, alone: Python reads a whole pair in JSON as one character.
+_HALF = re.compile('[\ud800-\udfff]')
+
+
+def whole(told: Any) -> Any:
+    """What a request says, with U+FFFD in place of each half of a character pair, such as half an emoji. A
+    program that cuts a text at a fixed length leaves such a half. It means nothing and no database takes it,
+    and nobody should lose a long text over it."""
+    if isinstance(told, str):
+        return _HALF.sub('\ufffd', told)
+    if isinstance(told, list):
+        return [whole(one) for one in told]
+    if isinstance(told, dict):
+        return {whole(name): whole(value) for name, value in told.items()}
+    return told
 
 
 def only(told: Any, shape: Shape) -> Row:
