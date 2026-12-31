@@ -121,10 +121,11 @@ def fill(store: Store, project: str) -> dict[str, list[str]]:
     return keys
 
 
-def finished(store: Store, project: str, per_day: list[int]) -> None:
-    """So many tickets finished on each of the last days, today last."""
+def finished(store: Store, project: str, per_day: list[int], today: float | None = None) -> None:
+    """So many tickets finished on each of the last days, today last. `today`: a moment of that day, for a
+    test that sets the clock of the hub."""
     n = 1000
-    today = time.time()
+    today = time.time() if today is None else today
     for back, count in enumerate(reversed(per_day)):
         for _ in range(count):
             n += 1
