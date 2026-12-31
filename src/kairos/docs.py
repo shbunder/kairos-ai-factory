@@ -75,6 +75,18 @@ def _title(body: str, path: str) -> str:
     return heading[1].strip() if heading else path.rsplit('/', 1)[-1].replace('-', ' ')
 
 
+def may_save(store: Store, who: Who, project: str, path: str) -> None:
+    """Refuses a path under which `who` may save no document. The page asks it before a text is written."""
+    who.may_change(project)
+    if path.startswith('roles/'):
+        who.only_owner('change what sessions are told')
+    if is_rule(path) and who.session is not None:
+        raise Refused(f'{path} says how the project works: only the owner and people change it.', 403)
+    projects.get(store, project)
+    if not _PATH.fullmatch(path) or '..' in path:
+        raise Refused('A document path is like design/how-it-looks: letters, digits, dashes and slashes.')
+
+
 def save(
     store: Store,
     who: Who,
@@ -86,14 +98,7 @@ def save(
     quiet: bool = False,
 ) -> Row:
     """`version`: the one the change was made on; 0 for a new document."""
-    who.may_change(project)
-    if path.startswith('roles/'):
-        who.only_owner('change what sessions are told')
-    if is_rule(path) and who.session is not None:
-        raise Refused(f'{path} says how the project works: only the owner and people change it.', 403)
-    projects.get(store, project)
-    if not _PATH.fullmatch(path) or '..' in path:
-        raise Refused('A document path is like design/how-it-looks: letters, digits, dashes and slashes.')
+    may_save(store, who, project, path)
     with store.change():
         before = store.one('SELECT * FROM docs WHERE project = ? AND path = ?', project, path)
         current = before['version'] if before else 0
