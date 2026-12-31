@@ -1,6 +1,6 @@
 // The branches of a project on every machine, with what is in them: one stands with its ticket, and those that have
 // none stand in the settings of the project. What was removed is said in both places, with its last commit.
-import { html, useMemo, Icon, useData, ago } from './lib.js';
+import { html, useMemo, useData, ago } from './lib.js';
 import { Where } from './sessions.js';
 
 const useBranches = (project) => useData(`projects/${project.id}/branches`, project.id, ['branches', 'tickets']).data;

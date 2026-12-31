@@ -205,7 +205,6 @@ body { background: var(--lowest); overflow: hidden; }
 
 /* Who is at work */
 .member { padding: 14px 0; } .lines { display: grid; gap: 8px; } .lines .row { flex-wrap: wrap; gap: 2px 10px; align-items: baseline; } .lines .dot { align-self: center; } .member h2 { font-size: 14px; font-weight: 600; }
-.member .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--container); color: var(--alive); }
 .item.run { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .member .run { margin-left: 34px; width: auto; }
 .run .over { position: absolute; inset: 0; border-radius: 7px; } .run .btn, .run .nolink { position: relative; } .run > .grow { flex-basis: 160px; }
 
@@ -241,10 +240,6 @@ body { background: var(--lowest); overflow: hidden; }
 .item small, small { font-size: 14px; color: var(--faint); }
 .log { flex: 1; overflow: auto; padding: 18px 24px 24px; display: flex; flex-direction: column; gap: 10px; }
 .log > * { max-width: 860px; width: 100%; }
-.log .tool-line { display: flex; gap: 9px; color: var(--faint); font: 14px/20px var(--mono); }
-.log .tool-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log .tool-line b { flex: none; font-weight: 500; color: var(--dim); }
-.log details.tool-line summary { list-style: none; cursor: pointer; }
 .log .you, .msg.you { align-self: flex-end; width: auto; max-width: 78%; background: var(--high); border-radius: 12px 12px 3px 12px; padding: 8px 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log .trouble-line { color: var(--trouble); white-space: pre-wrap; overflow-wrap: anywhere; }
 .say { flex: none; margin: 0 max(16px, calc((100% - 756px) / 2)) 14px; background: var(--container); border: 1px solid var(--line-strong); border-radius: 12px; display: flex; align-items: flex-end; padding: 5px 5px 5px 6px; }

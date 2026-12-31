@@ -16,16 +16,10 @@ from kairos.floor import orchestrator, sessions
 from kairos.hub import _tick
 from kairos.runner.workspace import Workspaces
 from kairos.store import Row, Store
-from kairos.who import OWNER, Who, make_key, who_has
+from kairos.who import OWNER, Who, make_key
 
 HOW = 'All checks passed'
 BOX = {'name': 'Box', 'agents': ['claude-code'], 'room': 5}
-
-
-def session_on(store: Store, key: str, role: str = '') -> Who:
-    sessions.hello(store, 'box', BOX)
-    id = sessions.start(store, OWNER, 'thing', key, role)['id']
-    return who_has(store, make_key(store, 'agent', 'a session', 'thing', id)) or AGENT
 
 
 def sees(store: Store, machine: str = 'box', project: str = 'thing', **more: object) -> None:
