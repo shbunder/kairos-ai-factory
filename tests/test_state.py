@@ -581,8 +581,8 @@ def test_hidden_a_question_of_a_part_that_was_stopped_is_closed(go: Callable[...
     store = here.store
     tickets_write.add(store, OWNER, 'thing', f'please stop a part {when}', key='T-1', state='ready')
     id = floor_sessions.start(store, OWNER, 'thing', 'T-1')['id']
-    if when != 'at once':
-        here.reaches(id, 'waiting')
+    # Not for `waiting`: the session only passes through it, and a busy machine looks too late.
+    until(lambda: store.all('SELECT 1 FROM asks'))
     here.reaches(id, 'ended')
     (ask,) = store.all('SELECT answer FROM asks')
     assert ask['answer'] == asks.ELSEWHERE
