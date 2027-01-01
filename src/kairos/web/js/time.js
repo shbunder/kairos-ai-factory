@@ -1,5 +1,5 @@
 // Where the time of a ticket or a week went, in plain words. What the hub keeps: see clock.py.
-import { html, useData, Icon } from './lib.js';
+import { html, useData, Icon, spent } from './lib.js';
 
 // The parts of the time, in the order they are shown. Held covers both a wait for a place and a machine away.
 export const PARTS = [
@@ -8,15 +8,6 @@ export const PARTS = [
   ['waiting', 'Waiting for you'],
   ['held', 'Held for a place or a machine'],
 ];
-
-export function spent(seconds) {
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
-}
 
 const shown = (time) => PARTS.filter(([id]) => time[id] > 0);
 

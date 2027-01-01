@@ -1,7 +1,7 @@
 // At work: the last twelve hours on one time line, with now at the right (design/the-page, "At work"; how it
 // looks: design/mock-up/at-work-drawn). The hub makes every number and time (timeline.py); this only draws them.
 // On a phone the line shows the last six hours.
-import { html, useData, useState, useEffect, Problem, remembered } from './lib.js';
+import { html, useData, useState, useEffect, Problem, remembered, split } from './lib.js';
 import { Stone, Wave } from './marks.js';
 
 const HOUR = 3600;
@@ -9,9 +9,9 @@ const PHONE = '(max-width: 960px)';
 
 // How long, as the time line says it beside a row: "3 min", "1 h", "1 h 17".
 export function span(seconds) {
-  const m = Math.max(1, Math.round(seconds / 60));
-  if (m < 60) return `${m} min`;
-  return m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m / 60} h`;
+  const { minutes, hours, rest } = split(seconds);
+  if (!hours) return `${Math.max(1, minutes)} min`;
+  return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`;
 }
 const clockOf = (at) => new Date(at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 

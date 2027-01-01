@@ -267,6 +267,22 @@ def _texts(page: Probe, selector: str) -> list[str]:
 
 
 @needs_chromium
+@pytest.mark.parametrize('state', ['working', 'ended'])
+@pytest.mark.parametrize(('ran', 'words'), [(7200, '2 h'), (5400, '1 h 30 min')])
+def test_a_session_says_how_long_it_ran_in_the_same_words_when_it_is_over(
+    probe: Callable[..., Probe], state: str, ran: int, words: str
+) -> None:
+    now = time.time()
+    one = {**_session(1, 'box', now - ran, 'KAI-301'), 'state': state, 'updated': now}
+    page = probe(1440)
+    props = {'project': PROJECT, 'part': ['s-1'], 'sessions': [one], 'overview': OVERVIEW, 'asks': []}
+    page.show('sessions', props, {**_fixtures(), 'sessions/s-1': one})
+    page.wait('!!document.querySelector(".sess-head p")')
+    assert f', {words}, Box' in _texts(page, '.sess-head p')[0]
+    assert _texts(page, '[title="How long it ran"]') == [words]
+
+
+@needs_chromium
 @pytest.mark.parametrize('width', WIDTHS)
 def test_a_session_on_a_machine_that_is_off_says_so_and_is_not_at_work(
     probe: Callable[..., Probe], width: int
