@@ -16,7 +16,7 @@ from kairos.store import Store
 from kairos.who import OWNER
 
 RULE = 'A document path is like design/how-it-looks: letters, digits, dashes and slashes.'
-REFUSED = ['why?', 'a#b', '../x', '.', '100%', 'é-ü/ß']
+REFUSED = ['why?', 'a#b', '../x', 'a..b', '.', '100%', 'é-ü/ß']
 
 
 @pytest.fixture
@@ -88,3 +88,25 @@ def test_the_name_is_refused_as_the_document_is(store: Store, project: str, name
 def test_a_question_without_a_name_is_refused_as_an_empty_name(people: People, project: str) -> None:
     answer = people.invite('bob', thing='member').get('/api/projects/thing/doc-name')
     assert (answer.status_code, answer.json()['said']) == (400, RULE)
+
+
+def test_a_document_in_a_project_that_does_not_exist_is_refused_and_leaves_nothing(
+    people: People, store: Store
+) -> None:
+    owner = people.web('ada')
+    for answer in (
+        owner.get('/api/projects/nowhere/doc-name', params={'path': 'notes'}),
+        owner.put('/api/projects/nowhere/docs/notes', json={'body': 'text'}),
+    ):
+        assert (answer.status_code, answer.json()['said']) == (404, 'The project nowhere does not exist.')
+    assert store.all('SELECT * FROM docs') == []
+
+
+def test_two_dots_inside_a_name_are_refused_by_the_hub(people: People, store: Store, project: str) -> None:
+    owner = people.web('ada')
+    for answer in (
+        owner.get(f'/api/projects/{project}/doc-name', params={'path': 'a..b'}),
+        owner.put(f'/api/projects/{project}/docs/a..b', json={'body': 'text'}),
+    ):
+        assert (answer.status_code, answer.json()['said']) == (400, RULE)
+    assert store.all('SELECT * FROM docs') == []
