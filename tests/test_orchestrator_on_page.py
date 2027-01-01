@@ -148,6 +148,30 @@ def test_the_jobs_tell_one_stopped_at_its_limit_apart(files: Path) -> None:
         assert in_files(files, ask % json.dumps(last)) == said
 
 
+def test_how_long_something_took_is_rounded_once_everywhere(files: Path) -> None:
+    """KAI-447: a job read "1 h 60 min" late, and a session ran "2 h 0 min"."""
+    ask = """const { lateWords } = await import('./jobs.js');
+    const { lasted, spent } = await import('./lib.js');
+    const { span } = await import('./timeline.js');
+    const { since } = await import('./board.js');
+    Date.now = () => 1e12;
+    const all = (s) => [spent(s), lasted(0, s), lateWords(s), span(s), since(1e9 - s)];
+    console.log(JSON.stringify(%s.map(all)))"""
+    said = {
+        20: ['20 s', 'Just now', '1 min', '1 min', 'now'],
+        2700: ['45 min', '45 min', '45 min', '45 min', '45 min'],
+        3599: ['1 h', '1 h', '1 h', '1 h', '1 h'],
+        3900: ['1 h 5 min', '1 h 5 min', '1 h 5 min', '1 h 05', '1 h'],
+        5370: ['1 h 30 min', '1 h 30 min', '1 h 30 min', '1 h 30', '2 h'],
+        7199: ['2 h', '2 h', '2 h', '2 h', '2 h'],
+        7200: ['2 h', '2 h', '2 h', '2 h', '2 h'],
+        86399: ['24 h', '1 d', '1 d', '24 h', '24 h'],
+        171000: ['47 h 30 min', '1 d', '2 d', '47 h 30', '48 h'],
+        273600: ['76 h', '3 d', '3 d 4 h', '76 h', '3 d'],
+    }
+    assert json.loads(in_files(files, ask % json.dumps(list(said)))) == list(said.values())
+
+
 def typing(steps: str) -> object:
     program = f'{(WEB / "js" / "typed.js").read_text()}\n{steps}'
     node = ['node', '--input-type=module']

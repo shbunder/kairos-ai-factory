@@ -1,7 +1,6 @@
 // The flow of a project (KAI-317): the phases a ticket goes through, with each step and every round of it, and the names
 // of the steps, for the board. Its setup in the settings is phases.js.
-import { html, useState, Icon, ago, Dialog, Markdown } from './lib.js';
-import { spent } from './time.js';
+import { html, useState, Icon, ago, Dialog, Markdown, spent } from './lib.js';
 
 // What a round or a step came to, in words, with its colour and icon: green is alive, red is trouble, bronze waits.
 export const OUTCOME = { success: ['Success', 'check', 'c-alive'], failed: ['Failed', 'x', 'c-trouble'], 'could not run': ['Could not run', 'triangle-alert', 'c-trouble'] };

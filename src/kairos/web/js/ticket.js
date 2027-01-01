@@ -2,10 +2,10 @@
 // flow as the same line as on the board, with one sentence under it; the question that waits for you right under that;
 // then the text, Done when, and the last things that happened. The facts stand beside it, or under it on a phone, and
 // the rest under "More about it". Edit opens all fields at once, and what was typed there stays when the page is left.
-import { html, useState, useEffect, Icon, useData, act, call, go, ago, moment, day, Markdown, Status, STATE_WORDS, Open, Dialog, toast, mayRule, stateWord, dotOf, useTyped } from './lib.js';
+import { html, useState, useEffect, Icon, useData, act, call, go, ago, moment, day, Markdown, Status, STATE_WORDS, Open, Dialog, toast, mayRule, stateWord, dotOf, useTyped, spent } from './lib.js';
 import { Does } from './acts.js';
 import { useOpen } from './opened.js';
-import { spent, Spent } from './time.js';
+import { Spent } from './time.js';
 import { cutAtSentence } from './cut.js';
 import { TicketFlow } from './flow.js';
 import { newest, changed, both, same } from './mine.js';

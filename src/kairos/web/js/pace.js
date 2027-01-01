@@ -1,6 +1,5 @@
 // How fast the project's work goes, from the board's own record. What is counted, and what is not: see pace.py.
-import { html, useData, Icon } from './lib.js';
-import { spent } from './time.js';
+import { html, useData, Icon, spent } from './lib.js';
 
 const DAY = 86400;
 const DATE = { day: 'numeric', month: 'short', year: 'numeric' };

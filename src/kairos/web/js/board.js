@@ -1,7 +1,7 @@
 // The board: what comes next, what is on its way, and what is done (design/the-page, "Board"). What holds a ticket
 // that waits, and where one in progress is on its way, the hub says (floor/way.py); the page draws it. Drag a ticket
 // to change its state or its place, or move it with Alt and the arrows.
-import { html, useState, useRef, useEffect, Icon, useData, act, go, moment, remembered, Problem, mayChange, mayRule, useTyped } from './lib.js';
+import { html, useState, useRef, useEffect, Icon, useData, act, go, moment, remembered, Problem, mayChange, mayRule, useTyped, split } from './lib.js';
 import { Stone, Stones, Wave, Way, StepNames, Days, stepsOfWay } from './marks.js';
 import { Ticket, TYPE } from './ticket.js';
 import { Does } from './acts.js';
@@ -26,7 +26,7 @@ const KNOWN = new Set(GROUPS.map(([kind]) => kind));
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 // How long a ticket is where it is, as short as the board has room for.
 export function since(at) {
-  const m = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
+  const { minutes: m } = split(Date.now() / 1000 - at);
   return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 }
 

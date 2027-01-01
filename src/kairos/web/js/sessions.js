@@ -115,7 +115,7 @@ function Session({ id, project, overview, ask }) {
   const machine = overview.machines.find((m) => m.id === s.machine);
   return html`<div class="head toolbar sess-head">
       <div class="grow" style="min-width:0"><h1 class="b"><span class="cut">${s.about || s.called}</span></h1>
-        <p class="dim">${who}${s.ticket ? html` on <a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>` : `, ${DOING(s)}`}, ${over ? lasted(s.started, s.updated).toLowerCase() : span(Date.now() / 1000 - s.started)}${s.place ? `, ${s.place}` : machine ? `, ${machine.name}` : ''}${s.state === 'waiting' ? html`, <span class="c-bronze">${stateWord(s, overview.machines)}${s.waiting ? `: ${s.waiting}` : ''}</span>` : over || s.state !== 'working' || off ? `, ${off ? stateWord(s, overview.machines) : stateWord(s, overview.machines).toLowerCase()}` : ''}</p></div>
+        <p class="dim">${who}${s.ticket ? html` on <a class="chip mono" href=${`/p/${project.id}/board/${s.ticket}`}>${s.ticket}</a>` : `, ${DOING(s)}`}, ${lasted(s.started, over ? s.updated : undefined).toLowerCase()}${s.place ? `, ${s.place}` : machine ? `, ${machine.name}` : ''}${s.state === 'waiting' ? html`, <span class="c-bronze">${stateWord(s, overview.machines)}${s.waiting ? `: ${s.waiting}` : ''}</span>` : over || s.state !== 'working' || off ? `, ${off ? stateWord(s, overview.machines) : stateWord(s, overview.machines).toLowerCase()}` : ''}</p></div>
       <${Open} s=${s} />
       <${Does} id="stop" on=${{ project, session: s }} class="btn quiet stop" />
     </div>

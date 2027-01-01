@@ -40,9 +40,22 @@ export function ago(at) {
   if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
   return day(at);
 }
+// What says how long something took rounds here, once, to whole minutes, before the hours are taken out: who rounds
+// the rest after that says "1 h 60 min".
+export function split(seconds) {
+  const minutes = Math.max(0, Math.round(seconds / 60));
+  return { minutes, hours: Math.floor(minutes / 60), rest: minutes % 60 };
+}
+// How long something took: 20 s, 45 min, 2 h, 1 h 30 min.
+export function spent(seconds) {
+  if (seconds < 60) return `${seconds} s`;
+  const { minutes, hours, rest } = split(seconds);
+  return !hours ? `${minutes} min` : rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+// The same between two moments, without seconds, and in whole days from a day on.
 export function lasted(from, to = Date.now() / 1000) {
-  const m = Math.max(0, Math.round((to - from) / 60));
-  return m < 1 ? 'Just now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d`;
+  const { minutes, hours } = split(to - from);
+  return minutes < 1 ? 'Just now' : hours < 24 ? spent(minutes * 60) : `${Math.floor(hours / 24)} d`;
 }
 export const day = (at) => new Date(at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: new Date(at * 1000).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 export const moment = (at) => new Date(at * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

@@ -1,6 +1,6 @@
 // The jobs of a project: sessions and commands that come at a set time, for its upkeep. By day, week and month, each a
 // row with what the last one found, that opens to change it. The hub calls such a row a line of the schedule.
-import { html, useState, Problem, Switch, toast, useData, act, call, moment, mayRule, STATE_WORDS } from './lib.js';
+import { html, useState, Problem, Switch, toast, useData, act, call, moment, mayRule, STATE_WORDS, split, spent } from './lib.js';
 import { RoleText } from './agents.js';
 import { Row, Part } from './rows.js';
 import { TITLES } from './unsaved.js';
@@ -19,8 +19,13 @@ const aWeek = (n) => (n < 1 ? 'less than one session a week' : `about ${several(
 export const cameOf = (last) => (last.reached && ['ended', 'failed'].includes(last.state) ? `Stopped at its limit of ${last.reached}` : STATE_WORDS[last.state]);
 // What a command run came to, in one word.
 const outcomeWords = (run) => (run.pending ? 'Judging its push' : run.outcome === 'success' ? 'Passed' : run.outcome === 'could not run' ? 'Could not run' : 'Failed');
-// How late, in words, from seconds: 45 min, 2 h 5 min, 3 d 4 h.
-const lateWords = (s) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.round((s % 86400) / 3600)} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
+// How late, in words, from seconds: 45 min, 2 h 5 min, 3 d 4 h. At least a minute.
+export function lateWords(seconds) {
+  const { minutes } = split(seconds);
+  if (minutes < 1440) return spent(Math.max(1, minutes) * 60);
+  const hours = Math.round(minutes / 60);
+  return `${Math.floor(hours / 24)} d${hours % 24 ? ` ${hours % 24} h` : ''}`;
+}
 // What the last one brought, in a few words. Of one that ended well that is what it found.
 const lastWords = ({ last, found }) => (!last ? 'not run yet' : last.command ? outcomeWords(last) : last.state !== 'ended' || last.reached ? cameOf(last) : found?.last ? several(found.last, 'finding') : 'nothing found');
 const wentWrong = ({ last }) => !!last && (last.command ? !last.pending && last.outcome !== 'success' : last.state === 'failed');
