@@ -272,8 +272,11 @@ def _texts(page: Probe, selector: str) -> list[str]:
 def test_a_session_says_how_long_it_ran_in_the_same_words_when_it_is_over(
     probe: Callable[..., Probe], state: str, ran: int, words: str
 ) -> None:
+    # Last heard of an hour ago: there an ended session's time stops, and one at work counts on (KAI-448).
     now = time.time()
-    one = {**_session(1, 'box', now - ran, 'KAI-301'), 'state': state, 'updated': now}
+    heard = now - 3600
+    started = (heard if state == 'ended' else now) - ran
+    one = {**_session(1, 'box', started, 'KAI-301'), 'state': state, 'updated': heard}
     page = probe(1440)
     props = {'project': PROJECT, 'part': ['s-1'], 'sessions': [one], 'overview': OVERVIEW, 'asks': []}
     page.show('sessions', props, {**_fixtures(), 'sessions/s-1': one})
