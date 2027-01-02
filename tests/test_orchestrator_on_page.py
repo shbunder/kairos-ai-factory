@@ -159,6 +159,7 @@ def test_how_long_something_took_is_rounded_once_everywhere(files: Path) -> None
     console.log(JSON.stringify(%s.map(all)))"""
     said = {
         20: ['20 s', 'Just now', '1 min', '1 min', 'now'],
+        60: ['1 min', '1 min', '1 min', '1 min', '1 min'],
         2700: ['45 min', '45 min', '45 min', '45 min', '45 min'],
         3599: ['1 h', '1 h', '1 h', '1 h', '1 h'],
         3900: ['1 h 5 min', '1 h 5 min', '1 h 5 min', '1 h 05', '1 h'],
@@ -170,6 +171,20 @@ def test_how_long_something_took_is_rounded_once_everywhere(files: Path) -> None
         273600: ['76 h', '3 d', '3 d 4 h', '76 h', '3 d'],
     }
     assert json.loads(in_files(files, ask % json.dumps(list(said)))) == list(said.values())
+
+
+def test_how_long_something_took_is_never_below_zero(files: Path) -> None:
+    """KAI-448: on a computer whose clock is behind the hub's, a session that just started is at work
+    for less than no time. It read "-1 h -2" there."""
+    ask = """const { lateWords } = await import('./jobs.js');
+    const { lasted, split } = await import('./lib.js');
+    const { span } = await import('./timeline.js');
+    const { since } = await import('./board.js');
+    Date.now = () => 1e12;
+    const all = (s) => [split(s), lasted(0, s), lateWords(s), span(s), since(1e9 - s)];
+    console.log(JSON.stringify([-120, -3600].map(all)))"""
+    nothing = [{'minutes': 0, 'hours': 0, 'rest': 0}, 'Just now', '1 min', '1 min', 'now']
+    assert json.loads(in_files(files, ask)) == [nothing, nothing]
 
 
 def typing(steps: str) -> object:
