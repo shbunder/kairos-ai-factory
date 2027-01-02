@@ -60,6 +60,54 @@ def test_late_news_wakes_nobody(store: Store, project: str) -> None:
     assert floor_sessions.heard(store, 'box', id, {'state': 'working'}) == 'ended'
 
 
+@pytest.mark.parametrize(
+    ('over', 'news'),
+    [
+        ('ended', {'result': {'outcome': 'success', 'summary': 'Built.', 'report': '', 'commit': 'b' * 40}}),
+        ('ended', {'commit': 'b' * 40}),
+        ('ended', {'state': 'working'}),
+        ('ended', {'state': 'working', 'away': True}),
+        ('ended', {'state': 'failed', 'waiting': 'exit 1', 'reason': 'crash'}),
+        ('failed', {'state': 'turn'}),
+        ('failed', {'state': 'idle'}),
+        ('failed', {'state': 'ended'}),
+        ('ended', {'settled': ['q']}),
+    ],
+    ids=['result', 'commit', 'working', 'away', 'failed', 'turn', 'idle', 'ended', 'settled'],
+)
+def test_late_news_changes_nothing_of_a_session_that_is_over(
+    store: Store, project: str, over: str, news: Row
+) -> None:
+    id = work(store)
+    finish_all(store)
+    floor_sessions.heard(store, 'box', id, {'state': 'working', 'commit': 'a' * 40})
+    floor_sessions.end(store, id, over, 'It was stopped')
+    store.add(
+        'asks', id='q', session=id, project=project, kind='permission', by='builder', question='May it?',
+        at=now(),
+    )  # fmt: skip
+
+    def kept() -> tuple[Row, Row, list[Row]]:
+        one = shared.session(store, id)
+        del one['updated']  # when it was last heard of
+        return one, asks.get(store, 'q'), store.all('SELECT * FROM results')
+
+    before = kept()
+    assert floor_sessions.heard(store, 'box', id, news) == over
+    assert kept() == before
+
+
+def test_what_a_session_that_is_over_said_and_cost_is_still_kept(store: Store, project: str) -> None:
+    id = work(store)
+    floor_sessions.end(store, id, 'ended')
+    line = {'kind': 'said', 'text': 'My last words.', 'mark': 'l'}
+    news = {'state': 'working', 'lines': [line], 'folder': '/work', 'address': 'https://there.example/1'}
+    assert floor_sessions.heard(store, 'box', id, {**news, 'costs': [{'mark': 'c', 'amount': 2}]}) == 'ended'
+    one = shared.session(store, id)
+    assert (one['said'], one['cost'], one['folder']) == ('My last words.', 2, '/work')
+    assert one['address'] == 'https://there.example/1'
+
+
 def test_a_job_that_got_lost_is_offered_again(store: Store, project: str) -> None:
     work(store)
     first = floor_jobs.take(store, 'box')

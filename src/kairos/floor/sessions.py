@@ -866,7 +866,7 @@ def _turn_over(store: Store, one: Row, news: Row) -> tuple[str, str, bool]:
     A session that has no result is asked for it here, while its program is there to hear it: at `idle` it may
     be gone. One that closes is asked no more, also when its program still ends another turn."""
     state, waiting = _after_turn(store, one, news.get('given') or [])
-    if state != 'ended' or one['state'] in OVER:
+    if state != 'ended':
         return state, waiting, False
     if handin.ask_once(store, one, well=news.get('well') is not False):
         return 'starting', '', False
@@ -875,7 +875,9 @@ def _turn_over(store: Store, one: Row, news: Row) -> tuple[str, str, bool]:
 
 
 def heard(store: Store, name: str, id: str, news: Row) -> str:
-    """What a session Kairos runs just did, told by its runner. Answers the state it is in now."""
+    """What a session Kairos runs just did, told by its runner. Answers the state it is in now. Of one that is
+    over only its signs, address, lines, cost and folder are kept: what late news may not change is in
+    `_hear_state`."""
     one = session(store, id)
     if one['machine'] != name:
         raise Refused('That session is on another machine.', 403)
@@ -886,33 +888,46 @@ def heard(store: Store, name: str, id: str, news: Row) -> str:
         _hear_signs(store, id, news)
         _hear_address(store, id, news)
         _hear_lines(store, one, news)
-        if 'result' in news and one['state'] not in OVER:
-            # What the last turn holds, of a session with no tools: written when the session ends.
-            (results if one['schedule'] is None else floor_found).hold(store, id, news['result'])
-        if 'commit' in news and one['state'] not in OVER:
-            results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
-        if news.get('state') in ('turn', 'idle', 'ended') and one['state'] not in OVER:
-            phases.told_past(store, one, news.get('past'))  # whether its branch is only behind it
-        _hear_settled(store, one, news)
-        state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
-        if state == 'turn':
-            state, waiting, closing = _turn_over(store, one, news)
-        elif state == 'idle':
-            state, waiting = _after_turn(store, one, news.get('given') or [])
-        if news.get('settled') and one['state'] not in OVER and state not in OVER:
-            one['state'] = state  # also when it was held: it is at work already, place or not
-        state, waiting = _may_go_on(store, one, state, waiting)
-        if state and state not in OVER and one['state'] not in OVER:  # late news wakes nobody
-            back = {'at_work': now()} if state == 'working' and was != 'working' else {}
-            store.set('sessions', {'id': id}, state=state, waiting=waiting, **back)
+        state, waiting = '', ''
+        if was not in OVER:  # late news wakes nobody
+            state, waiting, closing = _hear_state(store, one, news)
         cost = one['cost'] + _hear_costs(store, one, news)
         at = one['updated'] if one['state'] == 'held' else now()  # it keeps its turn in the line
         folder = _named(news.get('folder'), FOLDER) or one['folder']
         store.set('sessions', {'id': id}, cost=cost, folder=folder, updated=at)
-        if state in OVER and one['state'] not in OVER:
+        if state in OVER:
             _over(store, id, state, waiting, news.get('reason', ''))
     store.tell(one['project'] or '', 'sessions')
     return 'closing' if closing else session(store, id)['state']
+
+
+def _hear_state(store: Store, one: Row, news: Row) -> tuple[str, str, bool]:
+    """What the news makes of a session that is not over; `heard` asks that, once, for all that is here.
+    Answers the state, what the session waits for, and whether it closes."""
+    id, was, closing = one['id'], one['state'], False
+    if 'result' in news:
+        # What the last turn holds, of a session with no tools: written when the session ends.
+        (results if one['schedule'] is None else floor_found).hold(store, id, news['result'])
+    if 'commit' in news:
+        results.told_commit(store, id, news['commit'])  # what its result counts for, once it ends
+    if news.get('state') in ('turn', 'idle', 'ended'):
+        phases.told_past(store, one, news.get('past'))  # whether its branch is only behind it
+    if news.get('settled'):
+        # Questions that need no answer any more. Before its state: one whose turn is over may have waited
+        # only for these.
+        _forget_permissions(store, one, asks.ELSEWHERE, news['settled'])
+    state, waiting = _hear_away(store, one, news), _words(news.get('waiting'))
+    if state == 'turn':
+        state, waiting, closing = _turn_over(store, one, news)
+    elif state == 'idle':
+        state, waiting = _after_turn(store, one, news.get('given') or [])
+    if news.get('settled') and state not in OVER:
+        one['state'] = state  # also when it was held: it is at work already, place or not
+    state, waiting = _may_go_on(store, one, state, waiting)
+    if state and state not in OVER:
+        back = {'at_work': now()} if state == 'working' and was != 'working' else {}
+        store.set('sessions', {'id': id}, state=state, waiting=waiting, **back)
+    return state, waiting, closing
 
 
 def _hear_costs(store: Store, one: Row, news: Row) -> float:
@@ -977,13 +992,6 @@ def _hear_line(store: Store, one: Row, kind: str, text: str, mark: str = '', ste
             _keep(store, one['project'], crew.ORCHESTRATOR, said)
 
 
-def _hear_settled(store: Store, one: Row, news: Row) -> None:
-    """Questions that need no answer any more. Before its state: one whose turn is over may have waited only
-    for these."""
-    if news.get('settled') and one['state'] not in OVER:
-        _forget_permissions(store, one, asks.ELSEWHERE, news['settled'])
-
-
 def _hear_signs(store: Store, id: str, news: Row) -> None:
     """Which words the agent surely read. `took`: the jobs, as its runner saw it."""
     if took := news.get('took'):
@@ -997,7 +1005,7 @@ def _hear_signs(store: Store, id: str, news: Row) -> None:
 def _hear_away(store: Store, one: Row, news: Row) -> str:
     """Whether its work goes on outside its machine. While it does, no turn of it is over. Answers the state
     the news tells of."""
-    away = bool(news.get('away', one['away'])) and one['state'] not in OVER
+    away = bool(news.get('away', one['away']))
     back = {'at_work': now()} if one['away'] and not away else {}  # the time outside is no silence
     store.set('sessions', {'id': one['id']}, away=away, **back)
     state = _named(news.get('state'), NAME)
